@@ -129,7 +129,7 @@ describe('PropertiesService', () => {
       );
     });
 
-    it('should assign an authorized agent to the same property', async () => {
+    it('should assign a team member with agent access to the same property', async () => {
       mockPrisma.property.findFirst.mockResolvedValue({
         id: 'prop-1',
         ownerId: 'owner-1',
@@ -138,6 +138,7 @@ describe('PropertiesService', () => {
       mockPrisma.user.findUnique.mockResolvedValue({
         id: 'agent-1',
         email: 'agent@broker.com',
+        parentId: 'owner-1',
         agentProfile: { id: 'ap-1' },
       });
       mockPrisma.propertyAssignment.upsert.mockResolvedValue({
@@ -168,6 +169,30 @@ describe('PropertiesService', () => {
       });
     });
 
+    it('should reject staff assignment for a user who is not a team member', async () => {
+      mockPrisma.property.findFirst.mockResolvedValue({
+        id: 'prop-1',
+        ownerId: 'owner-1',
+        category: PropertyCategory.HOTEL,
+      });
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 'external-agent-1',
+        email: 'agent@broker.com',
+        parentId: null,
+        agentProfile: { id: 'ap-1' },
+      });
+
+      await expect(
+        service.assignStaff('owner-1', 'prop-1', {
+          email: 'agent@broker.com',
+          role: PropertyAssignmentRole.AGENT,
+        }),
+      ).rejects.toMatchObject({
+        code: PropertyErrorCodes.NOT_TEAM_MEMBER,
+      });
+      expect(mockPrisma.propertyAssignment.upsert).not.toHaveBeenCalled();
+    });
+
     it('should reject a second operator on a non-hotel property', async () => {
       mockPrisma.property.findFirst.mockResolvedValue({
         id: 'prop-1',
@@ -177,6 +202,7 @@ describe('PropertiesService', () => {
       mockPrisma.user.findUnique.mockResolvedValue({
         id: 'agent-1',
         email: 'agent@broker.com',
+        parentId: 'owner-1',
         agentProfile: { id: 'ap-1' },
       });
       mockPrisma.propertyAssignment.findMany.mockResolvedValue([{ userId: 'mgr-1', role: 'MANAGER' }]);
@@ -201,6 +227,7 @@ describe('PropertiesService', () => {
       mockPrisma.user.findUnique.mockResolvedValue({
         id: 'agent-1',
         email: 'agent@broker.com',
+        parentId: 'owner-1',
         agentProfile: { id: 'ap-1' },
       });
       mockPrisma.propertyAssignment.findMany.mockResolvedValue([{ userId: 'mgr-1', role: 'MANAGER' }]);

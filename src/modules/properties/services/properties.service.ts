@@ -369,10 +369,10 @@ export class PropertiesService extends Service {
       );
     }
 
-    if (targetUser.parentId !== ownerId && !targetUser.agentProfile) {
+    if (targetUser.parentId !== ownerId) {
       throw new DomainError(
-        PropertyErrorCodes.INVALID_ASSIGNEE,
-        'Assignee must be either your sub-account staff or an authorized agent',
+        PropertyErrorCodes.NOT_TEAM_MEMBER,
+        'Staff assignments are limited to your team members. Authorize external agents instead.',
       );
     }
 

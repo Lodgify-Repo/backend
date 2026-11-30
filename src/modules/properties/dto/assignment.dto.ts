@@ -8,7 +8,9 @@ export class AssignPropertyStaffDto {
   @IsString()
   userId?: string;
 
-  @ApiPropertyOptional({ description: 'Email address of the manager or agent to assign' })
+  @ApiPropertyOptional({
+    description: 'Email address of an existing team member (sub-account) to assign',
+  })
   @IsOptional()
   @IsEmail()
   email?: string;
