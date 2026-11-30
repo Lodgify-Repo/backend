@@ -12,6 +12,7 @@ export const PropertyErrorCodes = {
   AUTHORIZATION_NOT_FOUND: 'AUTHORIZATION_NOT_FOUND',
   ASSIGNMENT_NOT_FOUND: 'ASSIGNMENT_NOT_FOUND',
   INVALID_AUTHORIZATION_STATE: 'INVALID_AUTHORIZATION_STATE',
+  SINGLE_OPERATOR_LIMIT: 'SINGLE_OPERATOR_LIMIT',
 } as const;
 
 export const PropertyErrorMap: Record<string, HttpStatus> = {
@@ -24,4 +25,5 @@ export const PropertyErrorMap: Record<string, HttpStatus> = {
   [PropertyErrorCodes.AUTHORIZATION_NOT_FOUND]: HttpStatus.NOT_FOUND,
   [PropertyErrorCodes.ASSIGNMENT_NOT_FOUND]: HttpStatus.NOT_FOUND,
   [PropertyErrorCodes.INVALID_AUTHORIZATION_STATE]: HttpStatus.CONFLICT,
+  [PropertyErrorCodes.SINGLE_OPERATOR_LIMIT]: HttpStatus.CONFLICT,
 };

@@ -11,11 +11,7 @@ import {UserCapabilities,AccountPersona,} from '@/common/domain/user-capability.
 import * as crypto from 'crypto';
 import { DomainError } from '@/common/domain/error';
 import { UserErrorCodes } from '../errors';
-import {
-  AVATAR_MAX_BYTES,
-  AVATAR_MIME_EXTENSIONS,
-  CLOUDINARY_AVATAR_FOLDER,
-} from '../avatar.constants';
+import {AVATAR_MAX_BYTES,AVATAR_MIME_EXTENSIONS,CLOUDINARY_AVATAR_FOLDER,} from '../avatar.constants';
 import { User, Role } from '@prisma/client';
 
 export interface UploadedAvatarFile {

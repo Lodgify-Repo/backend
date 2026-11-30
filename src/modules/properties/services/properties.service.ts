@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, Property, PropertyCategory, PropertyStatus } from '@prisma/client';
+import { AuthorizationStatus, Prisma, Property, PropertyAssignmentRole, PropertyCategory, PropertyStatus } from '@prisma/client';
 import { Service } from '@/common/domain/base.service';
 import { PrismaService } from '@/infra/database/prisma.service';
 import {CreatePropertyDto,UpdatePropertyDto,AuthorizeAgentDto,RespondAuthorizationDto,} from '../dto/property.dto';
@@ -251,6 +251,8 @@ export class PropertiesService extends Service {
       );
     }
 
+    await this.assertOperatorCapacity(property, agentId, 'authorization');
+
     return this.prisma.agentPropertyAuthorization.create({
       data: {
         propertyId,
@@ -373,6 +375,8 @@ export class PropertiesService extends Service {
         'Assignee must be either your sub-account staff or an authorized agent',
       );
     }
+
+    await this.assertOperatorCapacity(property, targetUserId, 'assignment', dto.role);
 
     return this.prisma.propertyAssignment.upsert({
       where: {
@@ -528,6 +532,68 @@ export class PropertiesService extends Service {
       total: nearby.length,
       results: nearby.slice(0, limit),
     };
+  }
+
+  private async assertOperatorCapacity(
+    property: Pick<Property, 'id' | 'category'>,
+    targetUserId: string,
+    kind: 'assignment' | 'authorization',
+    role?: PropertyAssignmentRole,
+  ): Promise<void> {
+    if (property.category === PropertyCategory.HOTEL) {
+      return;
+    }
+
+    const [assignments, authorizations] = await Promise.all([
+      this.prisma.propertyAssignment.findMany({
+        where: { propertyId: property.id },
+        select: { userId: true, role: true },
+      }),
+      this.prisma.agentPropertyAuthorization.findMany({
+        where: {
+          propertyId: property.id,
+          status: { in: [AuthorizationStatus.PENDING, AuthorizationStatus.ACTIVE] },
+        },
+        select: { agentId: true },
+      }),
+    ]);
+
+    const existingAssignment = assignments.find((item) => item.userId === targetUserId);
+    const otherAssignment = assignments.find((item) => item.userId !== targetUserId);
+    const sameAgent = authorizations.find((item) => item.agentId === targetUserId);
+    const otherAgent = authorizations.find((item) => item.agentId !== targetUserId);
+
+    if (kind === 'assignment') {
+      if (existingAssignment && existingAssignment.role !== role) {
+        throw new DomainError(
+          PropertyErrorCodes.SINGLE_OPERATOR_LIMIT,
+          'This person is already assigned to this property in a different role.',
+        );
+      }
+
+      if (otherAssignment || otherAgent) {
+        throw new DomainError(
+          PropertyErrorCodes.SINGLE_OPERATOR_LIMIT,
+          'Only hotel properties can have multiple managers or agents. Remove the existing operator first.',
+        );
+      }
+
+      return;
+    }
+
+    if (sameAgent) {
+      throw new DomainError(
+        PropertyErrorCodes.INVALID_AUTHORIZATION_STATE,
+        'This agent already has a pending or active authorization for this property.',
+      );
+    }
+
+    if (existingAssignment || otherAssignment || otherAgent) {
+      throw new DomainError(
+        PropertyErrorCodes.SINGLE_OPERATOR_LIMIT,
+        'Only hotel properties can have multiple managers or agents. Remove the existing operator first.',
+      );
+    }
   }
 
   private matchesQuery(

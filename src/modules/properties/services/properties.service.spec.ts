@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PropertiesService } from './properties.service';
 import { PrismaService } from '@/infra/database/prisma.service';
-import { PropertyAssignmentRole, PropertyCategory, PropertyStatus } from '@prisma/client';
+import { CommissionType, PropertyAssignmentRole, PropertyCategory, PropertyStatus } from '@prisma/client';
 import { PropertyErrorCodes } from '../errors';
 
 describe('PropertiesService', () => {
@@ -39,6 +39,9 @@ describe('PropertiesService', () => {
   };
 
   beforeEach(async () => {
+    mockPrisma.propertyAssignment.findMany.mockResolvedValue([]);
+    mockPrisma.agentPropertyAuthorization.findMany.mockResolvedValue([]);
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PropertiesService,
@@ -89,7 +92,11 @@ describe('PropertiesService', () => {
 
   describe('assignStaff', () => {
     it('should assign a branch manager to a property', async () => {
-      mockPrisma.property.findFirst.mockResolvedValue({ id: 'prop-1', ownerId: 'owner-1' });
+      mockPrisma.property.findFirst.mockResolvedValue({
+        id: 'prop-1',
+        ownerId: 'owner-1',
+        category: PropertyCategory.HOTEL,
+      });
       mockPrisma.user.findUnique.mockResolvedValue({
         id: 'mgr-1',
         email: 'mgr@hotel.com',
@@ -123,7 +130,11 @@ describe('PropertiesService', () => {
     });
 
     it('should assign an authorized agent to the same property', async () => {
-      mockPrisma.property.findFirst.mockResolvedValue({ id: 'prop-1', ownerId: 'owner-1' });
+      mockPrisma.property.findFirst.mockResolvedValue({
+        id: 'prop-1',
+        ownerId: 'owner-1',
+        category: PropertyCategory.HOTEL,
+      });
       mockPrisma.user.findUnique.mockResolvedValue({
         id: 'agent-1',
         email: 'agent@broker.com',
@@ -156,11 +167,114 @@ describe('PropertiesService', () => {
         code: PropertyErrorCodes.PROPERTY_NOT_FOUND,
       });
     });
+
+    it('should reject a second operator on a non-hotel property', async () => {
+      mockPrisma.property.findFirst.mockResolvedValue({
+        id: 'prop-1',
+        ownerId: 'owner-1',
+        category: PropertyCategory.SHORTLET,
+      });
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 'agent-1',
+        email: 'agent@broker.com',
+        agentProfile: { id: 'ap-1' },
+      });
+      mockPrisma.propertyAssignment.findMany.mockResolvedValue([{ userId: 'mgr-1', role: 'MANAGER' }]);
+
+      await expect(
+        service.assignStaff('owner-1', 'prop-1', {
+          userId: 'agent-1',
+          role: PropertyAssignmentRole.AGENT,
+        }),
+      ).rejects.toMatchObject({
+        code: PropertyErrorCodes.SINGLE_OPERATOR_LIMIT,
+      });
+      expect(mockPrisma.propertyAssignment.upsert).not.toHaveBeenCalled();
+    });
+
+    it('should allow multiple operators on a hotel property', async () => {
+      mockPrisma.property.findFirst.mockResolvedValue({
+        id: 'prop-1',
+        ownerId: 'owner-1',
+        category: PropertyCategory.HOTEL,
+      });
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 'agent-1',
+        email: 'agent@broker.com',
+        agentProfile: { id: 'ap-1' },
+      });
+      mockPrisma.propertyAssignment.findMany.mockResolvedValue([{ userId: 'mgr-1', role: 'MANAGER' }]);
+      mockPrisma.propertyAssignment.upsert.mockResolvedValue({
+        id: 'assign-2',
+        propertyId: 'prop-1',
+        userId: 'agent-1',
+        role: PropertyAssignmentRole.AGENT,
+      });
+
+      const result = await service.assignStaff('owner-1', 'prop-1', {
+        userId: 'agent-1',
+        role: PropertyAssignmentRole.AGENT,
+      });
+
+      expect(result.id).toBe('assign-2');
+      expect(mockPrisma.propertyAssignment.upsert).toHaveBeenCalled();
+    });
+  });
+
+  describe('authorizeAgent', () => {
+    it('should reject a second operator on a non-hotel property', async () => {
+      mockPrisma.property.findFirst.mockResolvedValue({
+        id: 'prop-1',
+        ownerId: 'owner-1',
+        category: PropertyCategory.RENTAL,
+      });
+      mockPrisma.agentProfile.findUnique.mockResolvedValue({ id: 'ap-1' });
+      mockPrisma.propertyAssignment.findMany.mockResolvedValue([{ userId: 'mgr-1', role: 'MANAGER' }]);
+
+      await expect(
+        service.authorizeAgent('owner-1', 'prop-1', {
+          agentId: 'agent-1',
+          commissionType: CommissionType.PERCENTAGE,
+          commissionValue: 10,
+        }),
+      ).rejects.toMatchObject({
+        code: PropertyErrorCodes.SINGLE_OPERATOR_LIMIT,
+      });
+      expect(mockPrisma.agentPropertyAuthorization.create).not.toHaveBeenCalled();
+    });
+
+    it('should allow multiple external agents on a hotel property', async () => {
+      mockPrisma.property.findFirst.mockResolvedValue({
+        id: 'prop-1',
+        ownerId: 'owner-1',
+        category: PropertyCategory.HOTEL,
+      });
+      mockPrisma.agentProfile.findUnique.mockResolvedValue({ id: 'ap-1' });
+      mockPrisma.agentPropertyAuthorization.findMany.mockResolvedValue([{ agentId: 'agent-1' }]);
+      mockPrisma.agentPropertyAuthorization.create.mockResolvedValue({
+        id: 'auth-2',
+        propertyId: 'prop-1',
+        agentId: 'agent-2',
+      });
+
+      const result = await service.authorizeAgent('owner-1', 'prop-1', {
+        agentId: 'agent-2',
+        commissionType: CommissionType.PERCENTAGE,
+        commissionValue: 10,
+      });
+
+      expect(result.id).toBe('auth-2');
+      expect(mockPrisma.agentPropertyAuthorization.create).toHaveBeenCalled();
+    });
   });
 
   describe('unassignStaff', () => {
     it('should delete assignment when owned by user', async () => {
-      mockPrisma.property.findFirst.mockResolvedValue({ id: 'prop-1', ownerId: 'owner-1' });
+      mockPrisma.property.findFirst.mockResolvedValue({
+        id: 'prop-1',
+        ownerId: 'owner-1',
+        category: PropertyCategory.HOTEL,
+      });
       mockPrisma.propertyAssignment.findFirst.mockResolvedValue({ id: 'assign-1' });
       mockPrisma.propertyAssignment.delete.mockResolvedValue({ id: 'assign-1' });
 
