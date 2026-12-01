@@ -121,6 +121,36 @@ describe('GeocodingService', () => {
     );
   });
 
+  it('uses the place name as the street address when no road is returned', async () => {
+    service = createService('test-key');
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          {
+            place_id: '456',
+            lat: '6.4300279',
+            lon: '3.4259904',
+            display_name: 'Victoria Island, Eti Osa, Lagos, Nigeria',
+            address: {
+              name: 'Victoria Island',
+              county: 'Eti Osa',
+              state: 'Lagos',
+              country: 'Nigeria',
+            },
+          },
+        ]),
+        { status: 200 },
+      ),
+    );
+
+    const results = await service.autocomplete('Victoria Island');
+
+    expect(results[0]?.address).toBe('Victoria Island');
+    expect(results[0]?.city).toBe('');
+    expect(results[0]?.state).toBe('Lagos');
+    expect(results[0]?.country).toBe('Nigeria');
+  });
+
   it('returns a static map image buffer', async () => {
     service = createService('test-key');
     const image = Uint8Array.from([137, 80, 78, 71]);

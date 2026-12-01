@@ -160,6 +160,17 @@ export class GeocodingService {
         const address = isRecord(item['address']) ? item['address'] : {};
         const streetNumber = firstAddressValue(address, ['house_number']);
         const road = firstAddressValue(address, ['road', 'pedestrian', 'footway']);
+        const placeName = firstAddressValue(address, [
+          'name',
+          'neighbourhood',
+          'suburb',
+          'quarter',
+          'residential',
+        ]);
+        const street =
+          [streetNumber, road].filter(Boolean).join(' ') ||
+          placeName ||
+          label.split(',')[0].trim();
 
         return [
           {
@@ -167,7 +178,7 @@ export class GeocodingService {
             label,
             latitude,
             longitude,
-            address: [streetNumber, road].filter(Boolean).join(' '),
+            address: street,
             city: firstAddressValue(address, ['city', 'town', 'village', 'municipality']),
             state: firstAddressValue(address, ['state', 'region']),
             country: firstAddressValue(address, ['country']),
