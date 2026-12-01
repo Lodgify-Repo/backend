@@ -189,6 +189,35 @@ describe('UsersService', () => {
         }),
       );
     });
+
+    it('persists an explicit formatted address with selected coordinates', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: '1',
+        email: 'test@test.com',
+      });
+      mockPrisma.user.update.mockResolvedValue({ id: '1' });
+
+      await service.updateProfile('1', {
+        address: '12 Admiralty Way',
+        city: 'Lagos',
+        state: 'Lagos',
+        country: 'Nigeria',
+        formattedAddress: 'Victoria Island, Lagos, Nigeria',
+        latitude: 6.4300279,
+        longitude: 3.4259904,
+      });
+
+      expect(mockGeocoding.geocode).not.toHaveBeenCalled();
+      expect(mockPrisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            formattedAddress: 'Victoria Island, Lagos, Nigeria',
+            latitude: 6.4300279,
+            longitude: 3.4259904,
+          }),
+        }),
+      );
+    });
   });
 
   describe('getLocationMap', () => {

@@ -85,7 +85,13 @@ function hasAvatarSignature(buffer: Buffer, mimetype: string): boolean {
   return false;
 }
 
-const LOCATION_FIELDS = ['address', 'city', 'state', 'country'] as const;
+const LOCATION_FIELDS = [
+  'address',
+  'city',
+  'state',
+  'country',
+  'formattedAddress',
+] as const;
 
 function readCoordinatePair(dto: UpdateProfileDto): { latitude: number; longitude: number } | null {
   if (typeof dto.latitude !== 'number' || typeof dto.longitude !== 'number') {
@@ -279,7 +285,7 @@ export class UsersService extends Service {
       data.state = state;
       data.country = country;
       data.formattedAddress =
-        geocoded?.formattedAddress ?? user.formattedAddress ?? fallbackAddress;
+        dto.formattedAddress?.trim() || geocoded?.formattedAddress || fallbackAddress;
       data.latitude = explicit?.latitude ?? geocoded?.latitude ?? null;
       data.longitude = explicit?.longitude ?? geocoded?.longitude ?? null;
     }

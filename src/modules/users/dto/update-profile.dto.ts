@@ -41,6 +41,15 @@ export class UpdateProfileDto {
   @MaxLength(80)
   country?: string;
 
+  @ApiPropertyOptional({
+    description: 'Display label for the location',
+    example: 'Victoria Island, Lagos, Nigeria',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  formattedAddress?: string;
+
   @ApiPropertyOptional({ description: 'Latitude (auto-geocoded if omitted)', example: 6.4281 })
   @IsOptional()
   @Type(() => Number)
