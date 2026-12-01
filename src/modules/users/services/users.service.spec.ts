@@ -4,6 +4,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import { UsersService } from './users.service';
 import { PrismaService } from '@/infra/database/prisma.service';
 import { EventBusService } from '@/infra/eventbus';
+import { GeocodingService } from '@/infra/geocoding/geocoding.service';
 import { DomainError } from '@/common/domain/error';
 import { Role } from '@prisma/client';
 
@@ -66,6 +67,12 @@ describe('UsersService', () => {
     emit: jest.fn(),
   };
 
+  const mockGeocoding = {
+    geocode: jest.fn(),
+    autocomplete: jest.fn(),
+    getStaticMap: jest.fn(),
+  };
+
   beforeEach(async () => {
     process.env.CLOUDINARY_CLOUD_NAME = 'test-cloud';
     process.env.CLOUDINARY_API_KEY = 'test-key';
@@ -76,6 +83,7 @@ describe('UsersService', () => {
         UsersService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: EventBusService, useValue: mockEvents },
+        { provide: GeocodingService, useValue: mockGeocoding },
       ],
     }).compile();
 
@@ -144,6 +152,67 @@ describe('UsersService', () => {
           invalidate: true,
         },
       );
+    });
+
+    it('geocodes the supplied location when coordinates are omitted', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: '1',
+        email: 'test@test.com',
+      });
+      mockPrisma.user.update.mockResolvedValue({ id: '1' });
+      mockGeocoding.geocode.mockResolvedValue({
+        latitude: 6.4281,
+        longitude: 3.4219,
+        formattedAddress: 'Victoria Island, Lagos, Nigeria',
+      });
+
+      await service.updateProfile('1', {
+        address: '12 Admiralty Way',
+        city: 'Lagos',
+        state: 'Lagos',
+        country: 'Nigeria',
+      });
+
+      expect(mockGeocoding.geocode).toHaveBeenCalledWith(
+        '12 Admiralty Way',
+        'Lagos',
+        'Lagos',
+        'Nigeria',
+      );
+      expect(mockPrisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            latitude: 6.4281,
+            longitude: 3.4219,
+            formattedAddress: 'Victoria Island, Lagos, Nigeria',
+          }),
+        }),
+      );
+    });
+  });
+
+  describe('getLocationMap', () => {
+    it('returns the LocationIQ map image for a located user', async () => {
+      const image = Buffer.from('map-image');
+      mockPrisma.user.findUnique.mockResolvedValue({
+        latitude: 6.4281,
+        longitude: 3.4219,
+      });
+      mockGeocoding.getStaticMap.mockResolvedValue(image);
+
+      await expect(service.getLocationMap('1')).resolves.toEqual(image);
+      expect(mockGeocoding.getStaticMap).toHaveBeenCalledWith(6.4281, 3.4219);
+    });
+
+    it('rejects when the user has no location', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({
+        latitude: null,
+        longitude: null,
+      });
+
+      await expect(service.getLocationMap('1')).rejects.toMatchObject({
+        code: 'LOCATION_NOT_FOUND',
+      });
     });
   });
 

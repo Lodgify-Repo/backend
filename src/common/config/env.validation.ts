@@ -38,6 +38,8 @@ export const envValidationSchema = Joi.object({
 
   RESEND_API_KEY: Joi.string().optional().allow(''),
 
+  LOCATIONIQ_API_KEY: Joi.string().optional().allow(''),
+
   ALLOWED_ORIGINS: Joi.string()
     .optional()
     .allow('')

@@ -1,40 +1,21 @@
-import {
-  ApiTags,
-  ApiOperation,
-  ApiBearerAuth,
-  ApiBody,
-  ApiConsumes,
-} from '@nestjs/swagger';
-import {
-  BadRequestException,
-  Controller,
-  Get,
-  Body,
-  UseGuards,
-  Request,
-  Patch,
-  Delete,
-  Post,
-  Param,
-  UploadedFile,
-  UseInterceptors,
-} from '@nestjs/common';
+import {ApiTags,ApiOperation,ApiBearerAuth,ApiBody,ApiConsumes,} from '@nestjs/swagger';
+import {BadRequestException,Controller,Get,Body,UseGuards,Request,Patch,Delete,Post,Param,Query,UploadedFile,UseInterceptors,Res,} from '@nestjs/common';
+import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer-options.interface';
-import {
-  UsersService,
-  type UploadedAvatarFile,
-} from '../services/users.service';
-import {
-  AVATAR_ALLOWED_MIME_TYPES,
-  AVATAR_MAX_BYTES,
-} from '../avatar.constants';
+import {UsersService,type UploadedAvatarFile,} from '../services/users.service';
+import {AVATAR_ALLOWED_MIME_TYPES,AVATAR_MAX_BYTES,} from '../avatar.constants';
 import { UpdateProfileDto } from '../dto/update-profile.dto';
 import { InviteSubAccountDto, AcceptSubAccountDto } from '../dto/sub-account.dto';
 import { CompleteOnboardingDto, ActivateOwnerProfileDto, ActivateAgentProfileDto } from '../dto/onboarding.dto';
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { CapabilityGuard } from '@/common/guards/capability.guard';
 import { RequireCapability } from '@/common/decorators/capability.decorator';
+import type { LocationAutocompleteResult } from '@/infra/geocoding/geocoding.service';
+
+interface AuthenticatedRequest {
+  readonly user: { readonly id: string };
+}
 
 const AVATAR_UPLOAD_OPTIONS: MulterOptions = {
   limits: { fileSize: AVATAR_MAX_BYTES },
@@ -82,10 +63,28 @@ export class UsersController {
     return this.usersService.activateAgentProfile(req.user.id, dto);
   }
 
+  @Get('location/autocomplete')
+  @ApiOperation({ summary: 'Autocomplete a location using LocationIQ' })
+  async autocompleteLocation(
+    @Query('q') query = '',
+  ): Promise<readonly LocationAutocompleteResult[]> {
+    return this.usersService.autocompleteLocation(query);
+  }
+
   @Get('me')
   @ApiOperation({ summary: 'Get profile' })
   async getProfile(@Request() req: any) {
     return this.usersService.getProfile(req.user.id);
+  }
+
+  @Get('me/location/map')
+  @ApiOperation({ summary: 'Get the current user location map image' })
+  async getLocationMap(
+    @Request() req: AuthenticatedRequest,
+    @Res() response: Response,
+  ): Promise<void> {
+    const image = await this.usersService.getLocationMap(req.user.id);
+    response.type('image/png').send(image);
   }
 
   @Patch('me')

@@ -16,6 +16,13 @@ model User {
   role                    Role      @default(USER)
   phone                   String?
   avatarUrl               String?
+  address                 String?
+  city                    String?
+  state                   String?
+  country                 String?
+  formattedAddress        String?
+  latitude                Float?
+  longitude               Float?
   privacyPolicyAcceptedAt DateTime?
   dataProcessingConsentAt DateTime?
   privacyPolicyVersion    String?

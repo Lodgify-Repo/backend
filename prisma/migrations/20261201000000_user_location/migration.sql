@@ -1,0 +1,8 @@
+ALTER TABLE "User"
+ADD COLUMN "address" TEXT,
+ADD COLUMN "city" TEXT,
+ADD COLUMN "state" TEXT,
+ADD COLUMN "country" TEXT,
+ADD COLUMN "formattedAddress" TEXT,
+ADD COLUMN "latitude" DOUBLE PRECISION,
+ADD COLUMN "longitude" DOUBLE PRECISION;

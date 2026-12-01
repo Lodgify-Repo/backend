@@ -12,6 +12,8 @@ describe('UsersController', () => {
 
   const mockUsersService = {
     getProfile: jest.fn(),
+    getLocationMap: jest.fn(),
+    autocompleteLocation: jest.fn(),
     updateProfile: jest.fn(),
     uploadAvatar: jest.fn(),
     deleteAccount: jest.fn(),

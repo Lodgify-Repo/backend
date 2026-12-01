@@ -12,6 +12,7 @@ import { UsersModule } from './modules/users/users.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { PropertiesModule } from './modules/properties/properties.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
+import { GeocodingModule } from './infra/geocoding/geocoding.module';
 import { envValidationSchema } from './common/config/env.validation';
 import { TenantContextMiddleware } from './common/middleware/tenant-context.middleware';
 
@@ -29,6 +30,7 @@ import { TenantContextMiddleware } from './common/middleware/tenant-context.midd
     AdminModule,
     PropertiesModule,
     BookingsModule,
+    GeocodingModule,
   ],
   controllers: [AppController],
   providers: [AppService, AuthEventListeners, UserEventListeners],

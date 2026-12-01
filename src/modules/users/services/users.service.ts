@@ -3,6 +3,7 @@ import { v2 as cloudinary, type UploadApiResponse } from 'cloudinary';
 import { Service } from '@/common/domain/base.service';
 import { PrismaService } from '@/infra/database/prisma.service';
 import { EventBusService } from '@/infra/eventbus';
+import { GeocodingService } from '@/infra/geocoding/geocoding.service';
 import {USER_INVITATION_SENT,type SubAccountInvited,} from '@/common/events/user.events';
 import { UpdateProfileDto } from '../dto/update-profile.dto';
 import {InviteSubAccountDto,AcceptSubAccountDto,} from '../dto/sub-account.dto';
@@ -12,7 +13,7 @@ import * as crypto from 'crypto';
 import { DomainError } from '@/common/domain/error';
 import { UserErrorCodes } from '../errors';
 import {AVATAR_MAX_BYTES,AVATAR_MIME_EXTENSIONS,CLOUDINARY_AVATAR_FOLDER,} from '../avatar.constants';
-import { User, Role } from '@prisma/client';
+import { Prisma, User, Role } from '@prisma/client';
 
 export interface UploadedAvatarFile {
   readonly buffer: Buffer;
@@ -29,6 +30,13 @@ export type UserProfile = Pick<
   | 'role'
   | 'phone'
   | 'avatarUrl'
+  | 'address'
+  | 'city'
+  | 'state'
+  | 'country'
+  | 'formattedAddress'
+  | 'latitude'
+  | 'longitude'
   | 'isActive'
   | 'createdAt'
 >;
@@ -77,11 +85,38 @@ function hasAvatarSignature(buffer: Buffer, mimetype: string): boolean {
   return false;
 }
 
+const LOCATION_FIELDS = ['address', 'city', 'state', 'country'] as const;
+
+function readCoordinatePair(dto: UpdateProfileDto): { latitude: number; longitude: number } | null {
+  if (typeof dto.latitude !== 'number' || typeof dto.longitude !== 'number') {
+    return null;
+  }
+
+  return { latitude: dto.latitude, longitude: dto.longitude };
+}
+
+function locationChange(dto: UpdateProfileDto): 'none' | 'clear' | 'update' {
+  const provided = LOCATION_FIELDS.some((field) => dto[field] !== undefined);
+  const explicit = readCoordinatePair(dto) !== null;
+
+  if (!provided && !explicit) {
+    return 'none';
+  }
+
+  const hasText = LOCATION_FIELDS.some((field) => {
+    const value = dto[field];
+    return typeof value === 'string' && value.trim() !== '';
+  });
+
+  return hasText || explicit ? 'update' : 'clear';
+}
+
 @Injectable()
 export class UsersService extends Service {
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventBusService,
+    private readonly geocoding: GeocodingService,
   ) {
     super();
   }
@@ -183,6 +218,13 @@ export class UsersService extends Service {
         role: true,
         phone: true,
         avatarUrl: true,
+        address: true,
+        city: true,
+        state: true,
+        country: true,
+        formattedAddress: true,
+        latitude: true,
+        longitude: true,
         isActive: true,
         createdAt: true,
       },
@@ -204,9 +246,47 @@ export class UsersService extends Service {
       throw new DomainError(UserErrorCodes.USER_NOT_FOUND);
     }
 
+    const data: Prisma.UserUpdateInput = {};
+    if (dto.phone !== undefined) {
+      data.phone = dto.phone;
+    }
+    if (dto.avatarUrl !== undefined) {
+      data.avatarUrl = dto.avatarUrl;
+    }
+
+    const change = locationChange(dto);
+    if (change === 'clear') {
+      data.address = null;
+      data.city = null;
+      data.state = null;
+      data.country = null;
+      data.formattedAddress = null;
+      data.latitude = null;
+      data.longitude = null;
+    } else if (change === 'update') {
+      const address = dto.address?.trim() ?? user.address ?? '';
+      const city = dto.city?.trim() ?? user.city ?? '';
+      const state = dto.state?.trim() ?? user.state ?? '';
+      const country = dto.country?.trim() ?? user.country ?? '';
+      const explicit = readCoordinatePair(dto);
+      const geocoded = explicit
+        ? null
+        : await this.geocoding.geocode(address, city, state, country);
+      const fallbackAddress = [address, city, state, country].filter(Boolean).join(', ');
+
+      data.address = address;
+      data.city = city;
+      data.state = state;
+      data.country = country;
+      data.formattedAddress =
+        geocoded?.formattedAddress ?? user.formattedAddress ?? fallbackAddress;
+      data.latitude = explicit?.latitude ?? geocoded?.latitude ?? null;
+      data.longitude = explicit?.longitude ?? geocoded?.longitude ?? null;
+    }
+
     const updated = await this.prisma.user.update({
       where: { id: userId },
-      data: dto,
+      data,
       select: {
         id: true,
         email: true,
@@ -215,6 +295,13 @@ export class UsersService extends Service {
         role: true,
         phone: true,
         avatarUrl: true,
+        address: true,
+        city: true,
+        state: true,
+        country: true,
+        formattedAddress: true,
+        latitude: true,
+        longitude: true,
         isActive: true,
         createdAt: true,
         updatedAt: true,
@@ -226,6 +313,34 @@ export class UsersService extends Service {
     }
 
     return updated;
+  }
+
+  async autocompleteLocation(query: string) {
+    return this.geocoding.autocomplete(query);
+  }
+
+  async getLocationMap(userId: string): Promise<Buffer> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { latitude: true, longitude: true },
+    });
+
+    if (!user || user.latitude === null || user.longitude === null) {
+      throw new DomainError(
+        UserErrorCodes.LOCATION_NOT_FOUND,
+        'Set your location before viewing the map.',
+      );
+    }
+
+    const image = await this.geocoding.getStaticMap(user.latitude, user.longitude);
+    if (!image) {
+      throw new DomainError(
+        UserErrorCodes.LOCATION_MAP_UNAVAILABLE,
+        'The location map is temporarily unavailable.',
+      );
+    }
+
+    return image;
   }
 
   async uploadAvatar(userId: string, file: UploadedAvatarFile) {
@@ -272,6 +387,13 @@ export class UsersService extends Service {
           role: true,
           phone: true,
           avatarUrl: true,
+          address: true,
+          city: true,
+          state: true,
+          country: true,
+          formattedAddress: true,
+          latitude: true,
+          longitude: true,
           isActive: true,
           createdAt: true,
           updatedAt: true,
