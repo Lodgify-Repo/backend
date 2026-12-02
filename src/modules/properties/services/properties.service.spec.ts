@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PropertiesService } from './properties.service';
 import { PrismaService } from '@/infra/database/prisma.service';
+import { GeocodingService } from '@/infra/geocoding/geocoding.service';
 import { CommissionType, PropertyAssignmentRole, PropertyCategory, PropertyStatus } from '@prisma/client';
 import { PropertyErrorCodes } from '../errors';
 
@@ -38,7 +39,15 @@ describe('PropertiesService', () => {
     },
   };
 
+  const mockGeocoding = {
+    geocode: jest.fn(),
+    autocomplete: jest.fn(),
+    getStaticMap: jest.fn(),
+  };
+
   beforeEach(async () => {
+    mockGeocoding.geocode.mockResolvedValue(null);
+    mockGeocoding.getStaticMap.mockResolvedValue(null);
     mockPrisma.propertyAssignment.findMany.mockResolvedValue([]);
     mockPrisma.agentPropertyAuthorization.findMany.mockResolvedValue([]);
 
@@ -46,6 +55,7 @@ describe('PropertiesService', () => {
       providers: [
         PropertiesService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: GeocodingService, useValue: mockGeocoding },
       ],
     }).compile();
 
@@ -73,6 +83,45 @@ describe('PropertiesService', () => {
 
       expect(result.id).toBe('prop-1');
       expect(mockPrisma.property.create).toHaveBeenCalled();
+    });
+
+    it('geocodes the property location into metadata', async () => {
+      mockPrisma.ownerProfile.findUnique.mockResolvedValue({ id: 'owner-prof-1' });
+      mockPrisma.property.create.mockResolvedValue({ id: 'prop-1' });
+      mockGeocoding.geocode.mockResolvedValue({
+        latitude: 6.4281,
+        longitude: 3.4219,
+        formattedAddress: 'Victoria Island, Lagos, Nigeria',
+      });
+
+      await service.createProperty('owner-1', {
+        title: 'Harbour View',
+        category: PropertyCategory.SHORTLET,
+        price: 500,
+        address: '12 Admiralty Way',
+        city: 'Lagos',
+        state: 'Lagos',
+        country: 'Nigeria',
+      });
+
+      expect(mockGeocoding.geocode).toHaveBeenCalledWith(
+        '12 Admiralty Way',
+        'Lagos',
+        'Lagos',
+        'Nigeria',
+      );
+      expect(mockPrisma.property.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            metadata: expect.objectContaining({
+              address: '12 Admiralty Way',
+              location: 'Victoria Island, Lagos, Nigeria',
+              lat: 6.4281,
+              lng: 3.4219,
+            }),
+          }),
+        }),
+      );
     });
 
     it('should throw DomainError when owner profile does not exist', async () => {
@@ -392,6 +441,29 @@ describe('PropertiesService', () => {
         service.getPropertyDetails('missing'),
       ).rejects.toMatchObject({
         code: PropertyErrorCodes.PROPERTY_NOT_FOUND,
+      });
+    });
+  });
+
+  describe('getPropertyMapImage', () => {
+    it('returns the static map for a located property', async () => {
+      const image = Buffer.from('property-map');
+      mockPrisma.property.findUnique.mockResolvedValue({
+        metadata: { location: 'Victoria Island, Lagos', lat: 6.4281, lng: 3.4219 },
+      });
+      mockGeocoding.getStaticMap.mockResolvedValue(image);
+
+      await expect(service.getPropertyMapImage('prop-1')).resolves.toEqual(image);
+      expect(mockGeocoding.getStaticMap).toHaveBeenCalledWith(6.4281, 3.4219);
+    });
+
+    it('rejects when the property has no mapped coordinates', async () => {
+      mockPrisma.property.findUnique.mockResolvedValue({
+        metadata: { location: 'Lagos' },
+      });
+
+      await expect(service.getPropertyMapImage('prop-1')).rejects.toMatchObject({
+        code: PropertyErrorCodes.PROPERTY_LOCATION_NOT_FOUND,
       });
     });
   });

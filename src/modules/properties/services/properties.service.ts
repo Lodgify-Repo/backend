@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { AuthorizationStatus, Prisma, Property, PropertyAssignmentRole, PropertyCategory, PropertyStatus } from '@prisma/client';
 import { Service } from '@/common/domain/base.service';
 import { PrismaService } from '@/infra/database/prisma.service';
+import { GeocodingService } from '@/infra/geocoding/geocoding.service';
 import {CreatePropertyDto,UpdatePropertyDto,AuthorizeAgentDto,RespondAuthorizationDto,} from '../dto/property.dto';
 import { AssignPropertyStaffDto } from '../dto/assignment.dto';
 import { SearchPropertiesDto } from '../dto/search-properties.dto';
@@ -37,6 +38,18 @@ interface PropertyMetadata extends SearchableMetadata {
   reviews?: PropertyReview[];
   minNights?: number;
   maxNights?: number;
+  address?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  formattedAddress?: string;
+  currency?: string;
+}
+
+interface PropertyLocationData {
+  readonly location?: string;
+  readonly lat?: number;
+  readonly lng?: number;
 }
 
 export interface SearchResultItem {
@@ -73,11 +86,21 @@ export interface PropertyDetailItem {
   minNights: number;
   maxNights: number | null;
   currency: string;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  country: string | null;
+  formattedAddress: string | null;
+  lat: number | null;
+  lng: number | null;
 }
 
 @Injectable()
 export class PropertiesService extends Service {
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly geocoding: GeocodingService,
+  ) {
     super();
   }
 
@@ -90,13 +113,16 @@ export class PropertiesService extends Service {
       );
     }
 
+    const location = await this.resolvePropertyLocation(dto, null);
+
     return this.prisma.property.create({
       data: {
         ownerId,
         title: dto.title,
         category: dto.category,
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
         price: dto.price,
-        metadata: this.buildPropertyMetadata(dto),
+        metadata: this.buildPropertyMetadata(dto, location),
       },
     });
   }
@@ -117,13 +143,19 @@ export class PropertiesService extends Service {
       );
     }
 
+    const location = await this.resolvePropertyLocation(
+      dto,
+      this.readPropertyMetadata(property.metadata),
+    );
+
     return this.prisma.property.update({
       where: { id: propertyId },
       data: {
         ...(dto.title !== undefined ? { title: dto.title } : {}),
         ...(dto.category !== undefined ? { category: dto.category } : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
         ...(dto.price !== undefined ? { price: dto.price } : {}),
-        metadata: this.mergePropertyMetadata(property.metadata, dto),
+        metadata: this.mergePropertyMetadata(property.metadata, dto, location),
       },
     });
   }
@@ -165,8 +197,47 @@ export class PropertiesService extends Service {
         metadata.maxNights !== undefined
           ? Math.max(1, Math.trunc(metadata.maxNights))
           : null,
-      currency: 'NGN',
+      currency: metadata.currency ?? 'NGN',
+      address: metadata.address ?? null,
+      city: metadata.city ?? null,
+      state: metadata.state ?? null,
+      country: metadata.country ?? null,
+      formattedAddress: metadata.formattedAddress ?? metadata.location ?? null,
+      lat: metadata.lat ?? null,
+      lng: metadata.lng ?? null,
     };
+  }
+
+  async getPropertyMapImage(propertyId: string): Promise<Buffer> {
+    const property = await this.prisma.property.findUnique({
+      where: { id: propertyId },
+      select: { metadata: true },
+    });
+
+    if (!property) {
+      throw new DomainError(
+        PropertyErrorCodes.PROPERTY_NOT_FOUND,
+        'Property not found.',
+      );
+    }
+
+    const metadata = this.readPropertyMetadata(property.metadata);
+    if (metadata.lat === undefined || metadata.lng === undefined) {
+      throw new DomainError(
+        PropertyErrorCodes.PROPERTY_LOCATION_NOT_FOUND,
+        'This property does not have a mapped location.',
+      );
+    }
+
+    const image = await this.geocoding.getStaticMap(metadata.lat, metadata.lng);
+    if (!image) {
+      throw new DomainError(
+        PropertyErrorCodes.PROPERTY_MAP_UNAVAILABLE,
+        'The property map is temporarily unavailable.',
+      );
+    }
+
+    return image;
   }
 
   async getOwnerPortfolio(ownerId: string) {
@@ -708,18 +779,82 @@ export class PropertiesService extends Service {
     return (value * Math.PI) / 180;
   }
 
-  private buildPropertyMetadata(dto: CreatePropertyDto): Prisma.InputJsonObject {
+  private async resolvePropertyLocation(
+    dto: CreatePropertyDto | UpdatePropertyDto,
+    existing: PropertyMetadata | null,
+  ): Promise<PropertyLocationData> {
+    const address = dto.address?.trim() ?? existing?.address ?? '';
+    const city = dto.city?.trim() ?? existing?.city ?? '';
+    const state = dto.state?.trim() ?? existing?.state ?? '';
+    const country = dto.country?.trim() ?? existing?.country ?? '';
+    const hasCoordinates =
+      typeof dto.lat === 'number' && typeof dto.lng === 'number';
+    const hasExistingCoordinates =
+      typeof existing?.lat === 'number' && typeof existing?.lng === 'number';
+    const shouldGeocode =
+      !hasCoordinates &&
+      !hasExistingCoordinates &&
+      [address, city, state, country].some(Boolean);
+    const geocoded = shouldGeocode
+      ? await this.geocoding.geocode(address, city, state, country)
+      : null;
+    const labelParts = [address, city, state, country].filter(Boolean);
+
+    const location =
+      dto.formattedAddress?.trim() ||
+      geocoded?.formattedAddress ||
+      existing?.location ||
+      (labelParts.length > 0 ? labelParts.join(', ') : undefined);
+    const lat = dto.lat ?? geocoded?.latitude ?? existing?.lat;
+    const lng = dto.lng ?? geocoded?.longitude ?? existing?.lng;
+
     return {
-      ...(dto.metadata ?? {}),
+      ...(location !== undefined ? { location } : {}),
+      ...(lat !== undefined ? { lat } : {}),
+      ...(lng !== undefined ? { lng } : {}),
+    };
+  }
+
+  private detailMetadata(
+    dto: CreatePropertyDto | UpdatePropertyDto,
+    location: PropertyLocationData,
+  ): Prisma.InputJsonObject {
+    return {
       ...(dto.description !== undefined ? { description: dto.description } : {}),
       ...(dto.images !== undefined ? { images: dto.images } : {}),
       ...(dto.amenities !== undefined ? { amenities: dto.amenities } : {}),
+      ...(dto.type !== undefined ? { type: dto.type } : {}),
+      ...(dto.rating !== undefined ? { rating: dto.rating } : {}),
+      ...(dto.bedrooms !== undefined ? { bedrooms: dto.bedrooms } : {}),
+      ...(dto.bathrooms !== undefined ? { bathrooms: dto.bathrooms } : {}),
+      ...(dto.minNights !== undefined ? { minNights: dto.minNights } : {}),
+      ...(dto.maxNights !== undefined ? { maxNights: dto.maxNights } : {}),
+      ...(dto.currency !== undefined ? { currency: dto.currency } : {}),
+      ...(dto.address !== undefined ? { address: dto.address } : {}),
+      ...(dto.city !== undefined ? { city: dto.city } : {}),
+      ...(dto.state !== undefined ? { state: dto.state } : {}),
+      ...(dto.country !== undefined ? { country: dto.country } : {}),
+      ...(dto.formattedAddress !== undefined ? { formattedAddress: dto.formattedAddress } : {}),
+      ...(location.location !== undefined ? { location: location.location } : {}),
+      ...(location.lat !== undefined ? { lat: location.lat } : {}),
+      ...(location.lng !== undefined ? { lng: location.lng } : {}),
+    };
+  }
+
+  private buildPropertyMetadata(
+    dto: CreatePropertyDto,
+    location: PropertyLocationData,
+  ): Prisma.InputJsonObject {
+    return {
+      ...(dto.metadata ?? {}),
+      ...this.detailMetadata(dto, location),
     };
   }
 
   private mergePropertyMetadata(
     existing: Prisma.JsonValue | null,
     dto: UpdatePropertyDto,
+    location: PropertyLocationData,
   ): Prisma.InputJsonObject {
     const base: Prisma.InputJsonObject =
       typeof existing === 'object' &&
@@ -731,9 +866,7 @@ export class PropertiesService extends Service {
     return {
       ...base,
       ...(dto.metadata ?? {}),
-      ...(dto.description !== undefined ? { description: dto.description } : {}),
-      ...(dto.images !== undefined ? { images: dto.images } : {}),
-      ...(dto.amenities !== undefined ? { amenities: dto.amenities } : {}),
+      ...this.detailMetadata(dto, location),
     };
   }
 
@@ -752,6 +885,12 @@ export class PropertiesService extends Service {
       bedrooms: this.readNumber(record['bedrooms']),
       lat: this.readNumber(record['lat']),
       lng: this.readNumber(record['lng']),
+      address: this.readString(record['address']),
+      city: this.readString(record['city']),
+      state: this.readString(record['state']),
+      country: this.readString(record['country']),
+      formattedAddress: this.readString(record['formattedAddress']),
+      currency: this.readString(record['currency']),
       description: this.readString(record['description']),
       images: this.readStringArray(record['images']),
       amenities: this.readStringArray(record['amenities']),

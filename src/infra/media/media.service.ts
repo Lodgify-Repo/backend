@@ -1,0 +1,132 @@
+import {BadRequestException,Injectable,InternalServerErrorException,} from '@nestjs/common';
+import { v2 as cloudinary } from 'cloudinary';
+import * as crypto from 'crypto';
+import {CLOUDINARY_PROPERTY_FOLDER, PROPERTY_IMAGE_ALLOWED_MIME_TYPES,PROPERTY_IMAGE_MAX_BYTES,PROPERTY_IMAGE_MAX_COUNT,} from './media.constants';
+
+export interface UploadedPropertyImage {
+  readonly buffer: Buffer;
+  readonly mimetype: string;
+  readonly size: number;
+}
+
+function hasImageSignature(file: UploadedPropertyImage): boolean {
+  const { buffer, mimetype } = file;
+  if (buffer.length < 12) {
+    return false;
+  }
+
+  if (mimetype === 'image/png') {
+    return (
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a
+    );
+  }
+
+  if (mimetype === 'image/jpeg') {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+
+  return (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  );
+}
+
+@Injectable()
+export class MediaService {
+  async uploadPropertyImages(
+    files: readonly UploadedPropertyImage[],
+  ): Promise<string[]> {
+    if (files.length === 0) {
+      throw new BadRequestException('Choose at least one property image.');
+    }
+
+    if (files.length > PROPERTY_IMAGE_MAX_COUNT) {
+      throw new BadRequestException(
+        `You can upload at most ${PROPERTY_IMAGE_MAX_COUNT} property images at once.`,
+      );
+    }
+
+    for (const file of files) {
+      if (!PROPERTY_IMAGE_ALLOWED_MIME_TYPES.has(file.mimetype)) {
+        throw new BadRequestException(
+          'Property images must be PNG, JPEG, or WebP files.',
+        );
+      }
+      if (file.buffer.length === 0 || file.size > PROPERTY_IMAGE_MAX_BYTES) {
+        throw new BadRequestException(
+          'Each property image must be non-empty and no larger than 5 MB.',
+        );
+      }
+      if (!hasImageSignature(file)) {
+        throw new BadRequestException('An uploaded file is not a valid image.');
+      }
+    }
+
+    this.configureCloudinary();
+
+    return Promise.all(files.map((file) => this.uploadPropertyImage(file)));
+  }
+
+  private configureCloudinary(): void {
+    const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+    const apiKey = process.env.CLOUDINARY_API_KEY;
+    const apiSecret = process.env.CLOUDINARY_API_SECRET;
+
+    if (!cloudName || !apiKey || !apiSecret) {
+      throw new InternalServerErrorException(
+        'Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET.',
+      );
+    }
+
+    cloudinary.config({
+      cloud_name: cloudName,
+      api_key: apiKey,
+      api_secret: apiSecret,
+      secure: true,
+    });
+  }
+
+  private uploadPropertyImage(file: UploadedPropertyImage): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        {
+          folder: CLOUDINARY_PROPERTY_FOLDER,
+          public_id: crypto.randomUUID(),
+          resource_type: 'image',
+          overwrite: false,
+          transformation: [
+            {
+              width: 1600,
+              height: 1600,
+              crop: 'limit',
+              quality: 'auto',
+              fetch_format: 'auto',
+            },
+          ],
+        },
+        (error, result) => {
+          if (error || !result) {
+            reject(
+              error ??
+                new InternalServerErrorException(
+                  'Cloudinary did not return an uploaded property image.',
+                ),
+            );
+            return;
+          }
+
+          resolve(result.secure_url);
+        },
+      );
+
+      stream.end(file.buffer);
+    });
+  }
+}

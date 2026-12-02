@@ -1,18 +1,69 @@
-import { Controller, Post, Get, Body, UseGuards, Request, Param, Patch, Delete } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import {BadRequestException,Controller,Post,Get,Body,UseGuards,Request,Param,Patch,Delete,UploadedFiles,UseInterceptors,} from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
+import type { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer-options.interface';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiBody, ApiConsumes } from '@nestjs/swagger';
 import { PropertiesService } from '../services/properties.service';
+import { MediaService, type UploadedPropertyImage } from '@/infra/media/media.service';
+import {PROPERTY_IMAGE_ALLOWED_MIME_TYPES,PROPERTY_IMAGE_MAX_BYTES,PROPERTY_IMAGE_MAX_COUNT,} from '@/infra/media/media.constants';
 import {CreatePropertyDto,UpdatePropertyDto,AuthorizeAgentDto,RespondAuthorizationDto,} from '../dto/property.dto';
 import { AssignPropertyStaffDto } from '../dto/assignment.dto';
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { CapabilityGuard } from '@/common/guards/capability.guard';
 import { RequireCapability } from '@/common/decorators/capability.decorator';
 
+interface AuthenticatedRequest {
+  readonly user: { readonly id: string };
+}
+
+const PROPERTY_IMAGE_UPLOAD_OPTIONS: MulterOptions = {
+  storage: undefined,
+  limits: {
+    fileSize: PROPERTY_IMAGE_MAX_BYTES,
+    files: PROPERTY_IMAGE_MAX_COUNT,
+  },
+  fileFilter: (_request, file, callback) => {
+    if (!PROPERTY_IMAGE_ALLOWED_MIME_TYPES.has(file.mimetype)) {
+      callback(
+        new BadRequestException('Property images must be PNG, JPEG, or WebP files.'),
+        false,
+      );
+      return;
+    }
+
+    callback(null, true);
+  },
+};
+
 @ApiTags('Properties')
 @ApiBearerAuth('access-token')
 @Controller('properties')
 @UseGuards(JwtAuthGuard, CapabilityGuard)
 export class PropertiesController {
-  constructor(private readonly propertiesService: PropertiesService) {}
+  constructor(
+    private readonly propertiesService: PropertiesService,
+    private readonly mediaService: MediaService,
+  ) {}
+
+  @Post('images')
+  @RequireCapability('OWNER')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['images'],
+      properties: {
+        images: { type: 'array', items: { type: 'string', format: 'binary' } },
+      },
+    },
+  })
+  @UseInterceptors(FilesInterceptor('images', PROPERTY_IMAGE_MAX_COUNT, PROPERTY_IMAGE_UPLOAD_OPTIONS))
+  async uploadPropertyImages(
+    @Request() _request: AuthenticatedRequest,
+    @UploadedFiles() files: readonly UploadedPropertyImage[],
+  ): Promise<{ images: string[] }> {
+    const images = await this.mediaService.uploadPropertyImages(files);
+    return { images };
+  }
 
   @Post()
   @RequireCapability('OWNER')
