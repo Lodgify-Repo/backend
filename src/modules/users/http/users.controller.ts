@@ -6,6 +6,7 @@ import type { MulterOptions } from '@nestjs/platform-express/multer/interfaces/m
 import {UsersService,type UploadedAvatarFile,} from '../services/users.service';
 import {AVATAR_ALLOWED_MIME_TYPES,AVATAR_MAX_BYTES,} from '../avatar.constants';
 import { UpdateProfileDto } from '../dto/update-profile.dto';
+import { CreatePaymentMethodDto } from '../dto/payment-method.dto';
 import { InviteSubAccountDto, AcceptSubAccountDto } from '../dto/sub-account.dto';
 import { CompleteOnboardingDto, ActivateOwnerProfileDto, ActivateAgentProfileDto } from '../dto/onboarding.dto';
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
@@ -85,6 +86,30 @@ export class UsersController {
   ): Promise<void> {
     const image = await this.usersService.getLocationMap(req.user.id);
     response.type('image/png').send(image);
+  }
+
+  @Get('me/payment-methods')
+  @ApiOperation({ summary: 'List current user payment methods' })
+  async listPaymentMethods(@Request() req: AuthenticatedRequest) {
+    return this.usersService.listPaymentMethods(req.user.id);
+  }
+
+  @Post('me/payment-methods')
+  @ApiOperation({ summary: 'Add a payment method' })
+  async addPaymentMethod(
+    @Request() req: AuthenticatedRequest,
+    @Body() dto: CreatePaymentMethodDto,
+  ) {
+    return this.usersService.addPaymentMethod(req.user.id, dto);
+  }
+
+  @Delete('me/payment-methods/:id')
+  @ApiOperation({ summary: 'Remove a payment method' })
+  async removePaymentMethod(
+    @Request() req: AuthenticatedRequest,
+    @Param('id') paymentMethodId: string,
+  ) {
+    return this.usersService.removePaymentMethod(req.user.id, paymentMethodId);
   }
 
   @Patch('me')

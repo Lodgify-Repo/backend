@@ -6,6 +6,7 @@ import { EventBusService } from '@/infra/eventbus';
 import { GeocodingService } from '@/infra/geocoding/geocoding.service';
 import {USER_INVITATION_SENT,type SubAccountInvited,} from '@/common/events/user.events';
 import { UpdateProfileDto } from '../dto/update-profile.dto';
+import { CreatePaymentMethodDto } from '../dto/payment-method.dto';
 import {InviteSubAccountDto,AcceptSubAccountDto,} from '../dto/sub-account.dto';
 import {CompleteOnboardingDto,ActivateOwnerProfileDto,ActivateAgentProfileDto,} from '../dto/onboarding.dto';
 import {UserCapabilities,AccountPersona,} from '@/common/domain/user-capability.types';
@@ -13,7 +14,7 @@ import * as crypto from 'crypto';
 import { DomainError } from '@/common/domain/error';
 import { UserErrorCodes } from '../errors';
 import {AVATAR_MAX_BYTES,AVATAR_MIME_EXTENSIONS,CLOUDINARY_AVATAR_FOLDER,} from '../avatar.constants';
-import { Prisma, User, Role } from '@prisma/client';
+import { PaymentMethodBrand, Prisma, User, Role } from '@prisma/client';
 
 export interface UploadedAvatarFile {
   readonly buffer: Buffer;
@@ -115,6 +116,43 @@ function locationChange(dto: UpdateProfileDto): 'none' | 'clear' | 'update' {
   });
 
   return hasText || explicit ? 'update' : 'clear';
+}
+
+function passesLuhn(cardNumber: string): boolean {
+  let sum = 0;
+  let double = false;
+
+  for (let index = cardNumber.length - 1; index >= 0; index -= 1) {
+    let digit = cardNumber.charCodeAt(index) - 48;
+    if (double) {
+      digit *= 2;
+      if (digit > 9) {
+        digit -= 9;
+      }
+    }
+    sum += digit;
+    double = !double;
+  }
+
+  return sum % 10 === 0;
+}
+
+function detectCardBrand(cardNumber: string): PaymentMethodBrand | null {
+  if (cardNumber.startsWith('4')) {
+    return PaymentMethodBrand.VISA;
+  }
+
+  const firstTwo = Number(cardNumber.slice(0, 2));
+  const firstFour = Number(cardNumber.slice(0, 4));
+  if ((firstTwo >= 51 && firstTwo <= 55) || (firstFour >= 2221 && firstFour <= 2720)) {
+    return PaymentMethodBrand.MASTERCARD;
+  }
+
+  if (cardNumber.startsWith('5060') || cardNumber.startsWith('5061') || cardNumber.startsWith('650')) {
+    return PaymentMethodBrand.VERVE;
+  }
+
+  return null;
 }
 
 @Injectable()
@@ -319,6 +357,115 @@ export class UsersService extends Service {
     }
 
     return updated;
+  }
+
+  async listPaymentMethods(userId: string) {
+    return this.prisma.paymentMethod.findMany({
+      where: { userId },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      select: {
+        id: true,
+        brand: true,
+        holderName: true,
+        last4: true,
+        expiryMonth: true,
+        expiryYear: true,
+        isDefault: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  async addPaymentMethod(userId: string, dto: CreatePaymentMethodDto) {
+    const cardNumber = dto.cardNumber.replace(/\s+/g, '');
+    if (!passesLuhn(cardNumber)) {
+      throw new DomainError(
+        UserErrorCodes.INVALID_CARD,
+        'The card number is invalid.',
+      );
+    }
+
+    const brand = detectCardBrand(cardNumber);
+    if (!brand) {
+      throw new DomainError(
+        UserErrorCodes.CARD_BRAND_NOT_SUPPORTED,
+        'Only Visa, Mastercard, and Verve cards are supported.',
+      );
+    }
+
+    const expiry = new Date(dto.expiryYear, dto.expiryMonth, 1);
+    if (expiry <= new Date()) {
+      throw new DomainError(
+        UserErrorCodes.INVALID_CARD,
+        'The card expiry date has passed.',
+      );
+    }
+
+    const existing = await this.prisma.paymentMethod.findFirst({
+      where: { userId },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      await this.prisma.paymentMethod.updateMany({
+        where: { userId },
+        data: { isDefault: false },
+      });
+    }
+
+    return this.prisma.paymentMethod.create({
+      data: {
+        userId,
+        brand,
+        holderName: dto.holderName.trim(),
+        last4: cardNumber.slice(-4),
+        expiryMonth: dto.expiryMonth,
+        expiryYear: dto.expiryYear,
+        isDefault: !existing,
+      },
+      select: {
+        id: true,
+        brand: true,
+        holderName: true,
+        last4: true,
+        expiryMonth: true,
+        expiryYear: true,
+        isDefault: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  async removePaymentMethod(userId: string, paymentMethodId: string) {
+    const method = await this.prisma.paymentMethod.findFirst({
+      where: { id: paymentMethodId, userId },
+      select: { id: true, isDefault: true },
+    });
+
+    if (!method) {
+      throw new DomainError(
+        UserErrorCodes.PAYMENT_METHOD_NOT_FOUND,
+        'Payment method not found.',
+      );
+    }
+
+    await this.prisma.paymentMethod.delete({ where: { id: method.id } });
+
+    if (method.isDefault) {
+      const next = await this.prisma.paymentMethod.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (next) {
+        await this.prisma.paymentMethod.update({
+          where: { id: next.id },
+          data: { isDefault: true },
+        });
+      }
+    }
+
+    return { success: true };
   }
 
   async autocompleteLocation(query: string) {

@@ -60,6 +60,14 @@ describe('UsersService', () => {
     agentProfile: {
       create: jest.fn(),
     },
+    paymentMethod: {
+      findMany: jest.fn(),
+      findFirst: jest.fn(),
+      create: jest.fn(),
+      delete: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn(),
+    },
     $transaction: jest.fn(),
   };
 
@@ -241,6 +249,71 @@ describe('UsersService', () => {
 
       await expect(service.getLocationMap('1')).rejects.toMatchObject({
         code: 'LOCATION_NOT_FOUND',
+      });
+    });
+  });
+
+  describe('payment methods', () => {
+    const futureYear = new Date().getFullYear() + 2;
+    const visa = {
+      holderName: 'Ada Okafor',
+      cardNumber: '4242424242424242',
+      expiryMonth: 12,
+      expiryYear: futureYear,
+      cvv: '123',
+    };
+
+    it('stores only masked metadata for a supported card', async () => {
+      mockPrisma.paymentMethod.findFirst.mockResolvedValue(null);
+      mockPrisma.paymentMethod.create.mockResolvedValue({ id: 'pm-1' });
+
+      const result = await service.addPaymentMethod('1', visa);
+
+      expect(result).toEqual({ id: 'pm-1' });
+      expect(mockPrisma.paymentMethod.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            brand: 'VISA',
+            holderName: 'Ada Okafor',
+            last4: '4242',
+            expiryMonth: 12,
+            expiryYear: futureYear,
+            isDefault: true,
+          }),
+        }),
+      );
+      const data = mockPrisma.paymentMethod.create.mock.calls[0][0].data as Record<string, unknown>;
+      expect(data['cardNumber']).toBeUndefined();
+      expect(data['cvv']).toBeUndefined();
+    });
+
+    it('rejects an invalid card number', async () => {
+      await expect(
+        service.addPaymentMethod('1', { ...visa, cardNumber: '4242424242424241' }),
+      ).rejects.toMatchObject({ code: 'INVALID_CARD' });
+      expect(mockPrisma.paymentMethod.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unsupported card brand', async () => {
+      await expect(
+        service.addPaymentMethod('1', { ...visa, cardNumber: '378282246310005' }),
+      ).rejects.toMatchObject({ code: 'CARD_BRAND_NOT_SUPPORTED' });
+      expect(mockPrisma.paymentMethod.create).not.toHaveBeenCalled();
+    });
+
+    it('promotes another card when the default is removed', async () => {
+      mockPrisma.paymentMethod.findFirst
+        .mockResolvedValueOnce({ id: 'pm-1', isDefault: true })
+        .mockResolvedValueOnce({ id: 'pm-2' });
+      mockPrisma.paymentMethod.delete.mockResolvedValue({ id: 'pm-1' });
+      mockPrisma.paymentMethod.update.mockResolvedValue({ id: 'pm-2' });
+
+      await expect(service.removePaymentMethod('1', 'pm-1')).resolves.toEqual({
+        success: true,
+      });
+      expect(mockPrisma.paymentMethod.update).toHaveBeenCalledWith({
+        where: { id: 'pm-2' },
+        data: { isDefault: true },
       });
     });
   });

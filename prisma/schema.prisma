@@ -48,6 +48,29 @@ model User {
   grantedAuths        AgentPropertyAuthorization[] @relation("OwnerAuths")
   propertyAssignments PropertyAssignment[]
   bookings            Booking[]                    @relation("GuestBookings")
+  paymentMethods      PaymentMethod[]
+}
+
+enum PaymentMethodBrand {
+  VISA
+  MASTERCARD
+  VERVE
+}
+
+model PaymentMethod {
+  id          String             @id @default(uuid())
+  userId      String
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brand       PaymentMethodBrand
+  holderName  String
+  last4       String
+  expiryMonth Int
+  expiryYear  Int
+  isDefault   Boolean            @default(false)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([userId])
 }
 
 enum Role {
