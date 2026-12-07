@@ -137,18 +137,30 @@ function passesLuhn(cardNumber: string): boolean {
   return sum % 10 === 0;
 }
 
+const VERVE_BINS = new Set([
+  '506001','506002','506003','506004','506005','506006','506007','506008','506009','506010','506011',
+  '506012','506013','506014','506015','506016','506017','506018','506019','506020',
+  '506021','506022','506023','506024','506025','506099','650002','650003','650004','650005',
+  '650006','650007','650008','650009','650018',
+]);
+
 function detectCardBrand(cardNumber: string): PaymentMethodBrand | null {
-  if (cardNumber.startsWith('4')) {
+  const digits = cardNumber.replace(/\D/g, '');
+  if (digits.startsWith('4')) {
     return PaymentMethodBrand.VISA;
   }
 
-  const firstTwo = Number(cardNumber.slice(0, 2));
-  const firstFour = Number(cardNumber.slice(0, 4));
+  if (VERVE_BINS.has(digits.slice(0, 6))) {
+    return PaymentMethodBrand.VERVE;
+  }
+
+  const firstTwo = Number(digits.slice(0, 2));
+  const firstFour = Number(digits.slice(0, 4));
   if ((firstTwo >= 51 && firstTwo <= 55) || (firstFour >= 2221 && firstFour <= 2720)) {
     return PaymentMethodBrand.MASTERCARD;
   }
 
-  if (cardNumber.startsWith('5060') || cardNumber.startsWith('5061') || cardNumber.startsWith('650')) {
+  if (digits.startsWith('5060') || digits.startsWith('650')) {
     return PaymentMethodBrand.VERVE;
   }
 

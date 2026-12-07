@@ -287,6 +287,22 @@ describe('UsersService', () => {
       expect(data['cvv']).toBeUndefined();
     });
 
+    it('accepts a Verve card from its BIN', async () => {
+      mockPrisma.paymentMethod.findFirst.mockResolvedValue(null);
+      mockPrisma.paymentMethod.create.mockResolvedValue({ id: 'pm-2' });
+
+      await service.addPaymentMethod('1', {
+        ...visa,
+        cardNumber: '5060010000000005',
+      });
+
+      expect(mockPrisma.paymentMethod.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ brand: 'VERVE', last4: '0005' }),
+        }),
+      );
+    });
+
     it('rejects an invalid card number', async () => {
       await expect(
         service.addPaymentMethod('1', { ...visa, cardNumber: '4242424242424241' }),
