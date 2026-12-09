@@ -380,6 +380,7 @@ export class UsersService extends Service {
         brand: true,
         holderName: true,
         last4: true,
+        maskedNumber: true,
         expiryMonth: true,
         expiryYear: true,
         isDefault: true,
@@ -413,6 +414,8 @@ export class UsersService extends Service {
       );
     }
 
+    const maskedNumber = `${cardNumber.slice(0, 2)}${'*'.repeat(cardNumber.length - 5)}${cardNumber.slice(-3)}`;
+
     const existing = await this.prisma.paymentMethod.findFirst({
       where: { userId },
       select: { id: true },
@@ -431,6 +434,7 @@ export class UsersService extends Service {
         brand,
         holderName: dto.holderName.trim(),
         last4: cardNumber.slice(-4),
+        maskedNumber,
         expiryMonth: dto.expiryMonth,
         expiryYear: dto.expiryYear,
         isDefault: !existing,
@@ -440,6 +444,7 @@ export class UsersService extends Service {
         brand: true,
         holderName: true,
         last4: true,
+        maskedNumber: true,
         expiryMonth: true,
         expiryYear: true,
         isDefault: true,

@@ -58,17 +58,18 @@ enum PaymentMethodBrand {
 }
 
 model PaymentMethod {
-  id          String             @id @default(uuid())
-  userId      String
-  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  brand       PaymentMethodBrand
-  holderName  String
-  last4       String
-  expiryMonth Int
-  expiryYear  Int
-  isDefault   Boolean            @default(false)
-  createdAt   DateTime           @default(now())
-  updatedAt   DateTime           @updatedAt
+  id           String             @id @default(uuid())
+  userId       String
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brand        PaymentMethodBrand
+  holderName   String
+  last4        String
+  maskedNumber String             @default("")
+  expiryMonth  Int
+  expiryYear   Int
+  isDefault    Boolean            @default(false)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
 
   @@index([userId])
 }

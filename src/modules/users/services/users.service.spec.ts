@@ -276,6 +276,7 @@ describe('UsersService', () => {
             brand: 'VISA',
             holderName: 'Ada Okafor',
             last4: '4242',
+            maskedNumber: '42***********242',
             expiryMonth: 12,
             expiryYear: futureYear,
             isDefault: true,
@@ -298,7 +299,11 @@ describe('UsersService', () => {
 
       expect(mockPrisma.paymentMethod.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ brand: 'VERVE', last4: '0005' }),
+          data: expect.objectContaining({
+            brand: 'VERVE',
+            last4: '0005',
+            maskedNumber: '50***********005',
+          }),
         }),
       );
     });
