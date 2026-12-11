@@ -32,6 +32,7 @@ type BookingWithProperty = Prisma.BookingGetPayload<{
 interface PropertyLocationMetadata {
   location?: string;
   imageUrl?: string;
+  images?: string[];
   minNights?: number;
   maxNights?: number;
 }
@@ -154,6 +155,119 @@ export class BookingsService {
     return this.toBookingResponse(booking);
   }
 
+  async getBookingAgentReview(userId: string, bookingId: string) {
+    const booking = await this.findBookingOrThrow(bookingId);
+
+    if (booking.guestId !== userId && booking.property.ownerId !== userId) {
+      throw new DomainError(
+        BookingErrorCodes.BOOKING_ACCESS_DENIED,
+        'You do not have access to this booking.',
+      );
+    }
+
+    const [authorizations, owner, myReview] = await Promise.all([
+      this.prisma.agentPropertyAuthorization.findMany({
+        where: {
+          propertyId: booking.propertyId,
+          status: { notIn: ['REVOKED', 'REJECTED'] },
+        },
+        select: {
+          agent: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              avatarUrl: true,
+              agentProfile: {
+                select: {
+                  id: true,
+                  isVerified: true,
+                  agencyType: true,
+                  organizationName: true,
+                },
+              },
+            },
+          },
+        },
+        distinct: ['agentId'],
+        orderBy: { updatedAt: 'desc' },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: booking.property.ownerId },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          avatarUrl: true,
+          agentProfile: {
+            select: {
+              id: true,
+              isVerified: true,
+              agencyType: true,
+              organizationName: true,
+            },
+          },
+        },
+      }),
+      this.prisma.agentReview.findUnique({
+        where: { bookingId: booking.id },
+        select: {
+          id: true,
+          agentId: true,
+          rating: true,
+          comment: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    type ReviewableAgent = {
+      id: string;
+      userId: string;
+      firstName: string;
+      lastName: string;
+      avatarUrl: string | null;
+      isVerified: boolean;
+      agencyType: string;
+      organizationName: string | null;
+    };
+
+    const agents: ReviewableAgent[] = [];
+    const seen = new Set<string>();
+
+    const candidates = [
+      ...authorizations.map((authorization) => authorization.agent),
+      ...(owner ? [owner] : []),
+    ];
+
+    for (const candidate of candidates) {
+      const profile = candidate.agentProfile;
+      if (!profile || seen.has(profile.id)) {
+        continue;
+      }
+
+      seen.add(profile.id);
+      agents.push({
+        id: profile.id,
+        userId: candidate.id,
+        firstName: candidate.firstName,
+        lastName: candidate.lastName,
+        avatarUrl: candidate.avatarUrl,
+        isVerified: profile.isVerified,
+        agencyType: profile.agencyType,
+        organizationName: profile.organizationName,
+      });
+    }
+
+    const isGuest = booking.guestId === userId;
+
+    return {
+      agents,
+      myReview,
+      canReview: isGuest && booking.status === BookingStatus.COMPLETED && myReview === null,
+    };
+  }
+
   async cancelBooking(userId: string, bookingId: string) {
     const booking = await this.findBookingOrThrow(bookingId);
 
@@ -230,7 +344,10 @@ export class BookingsService {
         status: booking.property.status,
         price: Number(booking.property.price),
         location: metadata.location ?? null,
-        imageUrl: metadata.imageUrl ?? null,
+        imageUrl:
+          metadata.imageUrl ??
+          metadata.images?.find((value) => value.trim() !== '') ??
+          null,
       },
     };
   }
@@ -253,6 +370,11 @@ export class BookingsService {
         typeof record['imageUrl'] === 'string'
           ? record['imageUrl']
           : undefined,
+      images: Array.isArray(record['images'])
+        ? (record['images'] as unknown[]).filter(
+            (value): value is string => typeof value === 'string',
+          )
+        : undefined,
       minNights:
         typeof record['minNights'] === 'number'
           ? record['minNights']

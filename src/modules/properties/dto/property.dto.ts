@@ -1,4 +1,4 @@
-import {IsArray,IsBoolean,IsEmail,IsEnum,IsLatitude,IsLongitude,IsNumber,IsObject,IsOptional,IsString,Max,MaxLength,Min,} from 'class-validator';
+import {IsArray,IsBoolean,IsEmail,IsEnum,IsLatitude,IsLongitude,IsNumber,IsObject,IsOptional,IsString,Max,MaxLength,Min,MinLength,} from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import {CommissionType,Prisma,PropertyCategory,PropertyStatus,} from '@prisma/client';
@@ -176,4 +176,20 @@ export class RespondAuthorizationDto {
   @ApiProperty({ description: 'Accept or reject the authorization', enum: Boolean })
   @IsBoolean()
   accept: boolean;
+}
+
+export class RecordReferralLeadDto {
+  @ApiProperty({ description: 'Agent id embedded in the referral link', example: 'uuid-agent' })
+  @IsString()
+  @MaxLength(64)
+  ref: string;
+
+  @ApiProperty({
+    description: 'Anonymous visitor key used to deduplicate leads per day',
+    example: 'uuid-visitor',
+  })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(64)
+  visitorKey: string;
 }

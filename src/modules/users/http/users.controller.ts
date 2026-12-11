@@ -8,7 +8,7 @@ import {AVATAR_ALLOWED_MIME_TYPES,AVATAR_MAX_BYTES,} from '../avatar.constants';
 import { UpdateProfileDto } from '../dto/update-profile.dto';
 import { CreatePaymentMethodDto } from '../dto/payment-method.dto';
 import { InviteSubAccountDto, AcceptSubAccountDto } from '../dto/sub-account.dto';
-import { CompleteOnboardingDto, ActivateOwnerProfileDto, ActivateAgentProfileDto } from '../dto/onboarding.dto';
+import { CompleteOnboardingDto, ActivateOwnerProfileDto, ActivateAgentProfileDto, UpdateAgentProfileDetailsDto } from '../dto/onboarding.dto';
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { CapabilityGuard } from '@/common/guards/capability.guard';
 import { RequireCapability } from '@/common/decorators/capability.decorator';
@@ -116,6 +116,15 @@ export class UsersController {
   @ApiOperation({ summary: 'Update profile' })
   async updateProfile(@Request() req: any, @Body() dto: UpdateProfileDto) {
     return this.usersService.updateProfile(req.user.id, dto);
+  }
+
+  @Patch('me/agent-profile')
+  @ApiOperation({ summary: 'Update agent directory details (specialties and areas served)' })
+  async updateAgentProfileDetails(
+    @Request() req: any,
+    @Body() dto: UpdateAgentProfileDetailsDto,
+  ) {
+    return this.usersService.updateAgentProfileDetails(req.user.id, dto);
   }
 
   @Post('me/avatar')

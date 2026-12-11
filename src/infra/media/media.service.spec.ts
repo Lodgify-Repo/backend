@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { v2 as cloudinary } from 'cloudinary';
-import { MediaService, type UploadedPropertyImage } from './media.service';
+import { MediaService, type UploadedPropertyDocument, type UploadedPropertyImage } from './media.service';
 
 jest.mock('cloudinary', () => ({
   v2: {
@@ -93,5 +93,51 @@ describe('MediaService', () => {
       ]),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(cloudinaryMock.uploader.upload_stream).not.toHaveBeenCalled();
+  });
+
+  describe('property documents', () => {
+    const pdf: UploadedPropertyDocument = {
+      buffer: Buffer.from('%PDF-1.7\n%EOF\n'),
+      mimetype: 'application/pdf',
+      size: 14,
+      originalname: 'certificate-of-occupancy.pdf',
+    };
+
+    it('uploads a PDF document and reports its file name', async () => {
+      cloudinaryMock.uploader.upload_stream.mockImplementation(
+        (
+          _options: unknown,
+          callback: (error: Error | null, result: { secure_url: string }) => void,
+        ) => ({
+          end: () => callback(null, { secure_url: 'https://example.com/doc.pdf' }),
+        }),
+      );
+
+      const result = await service.uploadPropertyDocument(pdf);
+
+      expect(result).toEqual({
+        url: 'https://example.com/doc.pdf',
+        fileName: 'certificate-of-occupancy.pdf',
+        mimeType: 'application/pdf',
+        size: 14,
+      });
+    });
+
+    it('rejects document types outside PDF, JPEG, and PNG', async () => {
+      await expect(
+        service.uploadPropertyDocument({ ...pdf, mimetype: 'image/webp' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(cloudinaryMock.uploader.upload_stream).not.toHaveBeenCalled();
+    });
+
+    it('rejects a PDF that does not start with the PDF signature', async () => {
+      await expect(
+        service.uploadPropertyDocument({
+          ...pdf,
+          buffer: Buffer.from('not-really-a-pdf'),
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(cloudinaryMock.uploader.upload_stream).not.toHaveBeenCalled();
+    });
   });
 });

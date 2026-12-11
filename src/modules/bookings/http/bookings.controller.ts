@@ -40,6 +40,15 @@ export class BookingsController {
     return this.bookingsService.getBooking(req.user.id, id);
   }
 
+  @Get('bookings/:id/agent-review')
+  @ApiOperation({ summary: 'Get reviewable agents and the existing review for a booking' })
+  async getBookingAgentReview(
+    @Request() req: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.bookingsService.getBookingAgentReview(req.user.id, id);
+  }
+
   @Patch('bookings/:id/cancel')
   @ApiOperation({ summary: 'Cancel a booking (guest or property owner)' })
   async cancelBooking(

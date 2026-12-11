@@ -48,6 +48,8 @@ model User {
   grantedAuths        AgentPropertyAuthorization[] @relation("OwnerAuths")
   propertyAssignments PropertyAssignment[]
   bookings            Booking[]                    @relation("GuestBookings")
+  agentReviews        AgentReview[]                @relation("AgentReviews")
+  referralLeads       ReferralLead[]               @relation("ReferralLeads")
   paymentMethods      PaymentMethod[]
 }
 
@@ -226,8 +228,11 @@ model AgentProfile {
   credentialNumber      String?
   defaultCommissionRate Float?
   isVerified            Boolean              @default(false)
+  specialties           String[]             @default([])
+  areasServed           String[]             @default([])
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
+  reviews               AgentReview[]
 }
 
 model Property {
@@ -245,6 +250,7 @@ model Property {
   authorizations AgentPropertyAuthorization[]
   assignments    PropertyAssignment[]
   bookings       Booking[]
+  referralLeads  ReferralLead[]
 
   @@index([ownerId])
   @@index([category])
@@ -314,6 +320,7 @@ model Booking {
   guests       Int           @default(1)
   totalAmount  Decimal
   status       BookingStatus @default(PENDING)
+  agentReview  AgentReview?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
@@ -321,4 +328,33 @@ model Booking {
   @@index([guestId])
   @@index([status])
   @@index([checkInDate, checkOutDate])
+}
+
+model AgentReview {
+  id         String        @id @default(uuid())
+  agentId    String
+  agent      AgentProfile  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  reviewerId String
+  reviewer   User          @relation("AgentReviews", fields: [reviewerId], references: [id], onDelete: Cascade)
+  bookingId  String        @unique
+  booking    Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  rating     Int
+  comment    String?
+  createdAt  DateTime      @default(now())
+
+  @@index([agentId])
+}
+
+model ReferralLead {
+  id         String    @id @default(uuid())
+  propertyId String
+  property   Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  agentId    String
+  agent      User      @relation("ReferralLeads", fields: [agentId], references: [id], onDelete: Cascade)
+  visitorKey String
+  visitDay   DateTime
+  createdAt  DateTime  @default(now())
+
+  @@unique([propertyId, agentId, visitorKey, visitDay])
+  @@index([agentId])
 }

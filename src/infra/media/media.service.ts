@@ -1,11 +1,25 @@
 import {BadRequestException,Injectable,InternalServerErrorException,} from '@nestjs/common';
 import { v2 as cloudinary } from 'cloudinary';
 import * as crypto from 'crypto';
-import {CLOUDINARY_PROPERTY_FOLDER, PROPERTY_IMAGE_ALLOWED_MIME_TYPES,PROPERTY_IMAGE_MAX_BYTES,PROPERTY_IMAGE_MAX_COUNT,} from './media.constants';
+import {CLOUDINARY_PROPERTY_DOCUMENT_FOLDER,CLOUDINARY_PROPERTY_FOLDER, PROPERTY_DOCUMENT_ALLOWED_MIME_TYPES, PROPERTY_DOCUMENT_MIME_EXTENSIONS,PROPERTY_IMAGE_ALLOWED_MIME_TYPES,PROPERTY_IMAGE_MAX_BYTES,PROPERTY_IMAGE_MAX_COUNT,PROPERTY_DOCUMENT_MAX_BYTES,} from './media.constants';
 
 export interface UploadedPropertyImage {
   readonly buffer: Buffer;
   readonly mimetype: string;
+  readonly size: number;
+}
+
+export interface UploadedPropertyDocument {
+  readonly buffer: Buffer;
+  readonly mimetype: string;
+  readonly size: number;
+  readonly originalname: string;
+}
+
+export interface UploadedPropertyDocumentResult {
+  readonly url: string;
+  readonly fileName: string;
+  readonly mimeType: string;
   readonly size: number;
 }
 
@@ -36,6 +50,28 @@ function hasImageSignature(file: UploadedPropertyImage): boolean {
     buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
     buffer.subarray(8, 12).toString('ascii') === 'WEBP'
   );
+}
+
+function hasDocumentSignature(file: UploadedPropertyDocument): boolean {
+  if (file.mimetype === 'application/pdf') {
+    return (
+      file.buffer.length >= 5 &&
+      file.buffer.subarray(0, 5).toString('ascii') === '%PDF-'
+    );
+  }
+
+  return hasImageSignature(file);
+}
+
+function documentFileName(file: UploadedPropertyDocument, extension: string): string {
+  const baseName = (file.originalname ?? '')
+    .split(/[\\/]/)
+    .pop()
+    ?.trim()
+    .replace(/[^\w.\- ]+/g, '')
+    .slice(0, 120);
+
+  return baseName && baseName !== '.' ? baseName : `document${extension}`;
 }
 
 @Injectable()
@@ -72,6 +108,63 @@ export class MediaService {
     this.configureCloudinary();
 
     return Promise.all(files.map((file) => this.uploadPropertyImage(file)));
+  }
+
+  async uploadPropertyDocument(
+    file: UploadedPropertyDocument,
+  ): Promise<UploadedPropertyDocumentResult> {
+    if (!file || !file.buffer) {
+      throw new BadRequestException('Choose a property document to upload.');
+    }
+
+    if (!PROPERTY_DOCUMENT_ALLOWED_MIME_TYPES.has(file.mimetype)) {
+      throw new BadRequestException('Property documents must be PDF, JPEG, or PNG files.');
+    }
+
+    if (file.buffer.length === 0 || file.size > PROPERTY_DOCUMENT_MAX_BYTES) {
+      throw new BadRequestException(
+        'Each property document must be non-empty and no larger than 5 MB.',
+      );
+    }
+
+    if (!hasDocumentSignature(file)) {
+      throw new BadRequestException('An uploaded file is not a valid PDF, JPEG, or PNG document.');
+    }
+
+    this.configureCloudinary();
+
+    const extension = PROPERTY_DOCUMENT_MIME_EXTENSIONS[file.mimetype];
+
+    return new Promise((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        {
+          folder: CLOUDINARY_PROPERTY_DOCUMENT_FOLDER,
+          public_id: `${crypto.randomUUID()}${extension}`,
+          resource_type: 'raw',
+          overwrite: false,
+        },
+        (error, result) => {
+          if (error || !result) {
+            reject(
+              error ??
+                new InternalServerErrorException(
+                  'Cloudinary did not return an uploaded property document.',
+                ),
+            );
+            return;
+          }
+
+          resolve({
+            url: result.secure_url,
+            fileName: documentFileName(file, extension),
+            mimeType: file.mimetype,
+            size: file.size,
+          });
+        },
+      );
+
+      stream.end(file.buffer);
+    });
   }
 
   private configureCloudinary(): void {

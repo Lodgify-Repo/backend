@@ -1,4 +1,4 @@
-import { IsEnum, IsOptional, IsString, IsNumber, Min, Length, Matches } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsEnum, IsOptional, IsString, IsNumber, Min, Length, MaxLength, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AgentCredentialType, AgentType, OnboardingIntent } from '@prisma/client';
 
@@ -48,4 +48,38 @@ export class ActivateAgentProfileDto {
   @IsNumber()
   @Min(0)
   defaultCommissionRate?: number;
+
+  @ApiPropertyOptional({ description: 'Specialties shown in the agent directory', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  specialties?: string[];
+
+  @ApiPropertyOptional({ description: 'Areas served shown in the agent directory', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  areasServed?: string[];
+}
+
+export class UpdateAgentProfileDetailsDto {
+  @ApiPropertyOptional({ description: 'Specialties shown in the agent directory', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  specialties?: string[];
+
+  @ApiPropertyOptional({ description: 'Areas served shown in the agent directory', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  areasServed?: string[];
 }

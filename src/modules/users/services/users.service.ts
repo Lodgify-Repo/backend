@@ -8,7 +8,7 @@ import {USER_INVITATION_SENT,type SubAccountInvited,} from '@/common/events/user
 import { UpdateProfileDto } from '../dto/update-profile.dto';
 import { CreatePaymentMethodDto } from '../dto/payment-method.dto';
 import {InviteSubAccountDto,AcceptSubAccountDto,} from '../dto/sub-account.dto';
-import {CompleteOnboardingDto,ActivateOwnerProfileDto,ActivateAgentProfileDto,} from '../dto/onboarding.dto';
+import {CompleteOnboardingDto,ActivateOwnerProfileDto,ActivateAgentProfileDto,UpdateAgentProfileDetailsDto,} from '../dto/onboarding.dto';
 import {UserCapabilities,AccountPersona,} from '@/common/domain/user-capability.types';
 import * as crypto from 'crypto';
 import { DomainError } from '@/common/domain/error';
@@ -20,6 +20,31 @@ export interface UploadedAvatarFile {
   readonly buffer: Buffer;
   readonly mimetype: string;
   readonly size: number;
+}
+
+function normalizeTags(values: readonly string[] | undefined, limit: number): string[] {
+  if (!values) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+
+  for (const value of values) {
+    const tag = value.trim().replace(/\s+/g, ' ');
+    if (tag === '' || seen.has(tag)) {
+      continue;
+    }
+
+    seen.add(tag);
+    normalized.push(tag);
+
+    if (normalized.length >= limit) {
+      break;
+    }
+  }
+
+  return normalized;
 }
 
 export type UserProfile = Pick<
@@ -40,7 +65,9 @@ export type UserProfile = Pick<
   | 'longitude'
   | 'isActive'
   | 'createdAt'
->;
+> & {
+  agentProfile: { isVerified: boolean } | null;
+};
 
 const INVITATION_TTL_DAYS = 7;
 
@@ -257,10 +284,43 @@ export class UsersService extends Service {
         credentialType: dto.credentialType,
         credentialNumber: dto.credentialNumber.trim().toUpperCase(),
         defaultCommissionRate: dto.defaultCommissionRate,
+        specialties: normalizeTags(dto.specialties, 10),
+        areasServed: normalizeTags(dto.areasServed, 20),
+        isVerified: true,
       },
     });
 
     return this.getUserCapabilities(userId);
+  }
+
+  async updateAgentProfileDetails(userId: string, dto: UpdateAgentProfileDetailsDto) {
+    const profile = await this.prisma.agentProfile.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+
+    if (!profile) {
+      throw new DomainError(
+        UserErrorCodes.INVALID_PROFILE_DATA,
+        'Activate your agent profile before updating directory details.',
+      );
+    }
+
+    const data: { specialties?: string[]; areasServed?: string[] } = {};
+    if (dto.specialties !== undefined) {
+      data.specialties = normalizeTags(dto.specialties, 10);
+    }
+    if (dto.areasServed !== undefined) {
+      data.areasServed = normalizeTags(dto.areasServed, 20);
+    }
+
+    const updated = await this.prisma.agentProfile.update({
+      where: { id: profile.id },
+      data,
+      select: { id: true, specialties: true, areasServed: true },
+    });
+
+    return updated;
   }
 
   async getProfile(userId: string): Promise<UserProfile> {
@@ -283,6 +343,9 @@ export class UsersService extends Service {
         longitude: true,
         isActive: true,
         createdAt: true,
+        agentProfile: {
+          select: { isVerified: true },
+        },
       },
     });
 
@@ -361,6 +424,9 @@ export class UsersService extends Service {
         isActive: true,
         createdAt: true,
         updatedAt: true,
+        agentProfile: {
+          select: { isVerified: true },
+        },
       },
     });
 
@@ -567,6 +633,9 @@ export class UsersService extends Service {
           isActive: true,
           createdAt: true,
           updatedAt: true,
+          agentProfile: {
+            select: { isVerified: true },
+          },
         },
       });
 

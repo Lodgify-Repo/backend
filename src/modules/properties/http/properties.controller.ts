@@ -1,10 +1,10 @@
-import {BadRequestException,Controller,Post,Get,Body,UseGuards,Request,Param,Patch,Delete,UploadedFiles,UseInterceptors,} from '@nestjs/common';
-import { FilesInterceptor } from '@nestjs/platform-express';
+import {BadRequestException,Controller,Post,Get,Body,UseGuards,Request,Param,Patch,Delete,UploadedFile,UploadedFiles,UseInterceptors,} from '@nestjs/common';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import type { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer-options.interface';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiBody, ApiConsumes } from '@nestjs/swagger';
 import { PropertiesService } from '../services/properties.service';
-import { MediaService, type UploadedPropertyImage } from '@/infra/media/media.service';
-import {PROPERTY_IMAGE_ALLOWED_MIME_TYPES,PROPERTY_IMAGE_MAX_BYTES,PROPERTY_IMAGE_MAX_COUNT,} from '@/infra/media/media.constants';
+import { MediaService, type UploadedPropertyDocument, type UploadedPropertyDocumentResult, type UploadedPropertyImage } from '@/infra/media/media.service';
+import {PROPERTY_DOCUMENT_ALLOWED_MIME_TYPES,PROPERTY_DOCUMENT_MAX_BYTES,PROPERTY_IMAGE_ALLOWED_MIME_TYPES,PROPERTY_IMAGE_MAX_BYTES,PROPERTY_IMAGE_MAX_COUNT,} from '@/infra/media/media.constants';
 import {CreatePropertyDto,UpdatePropertyDto,AuthorizeAgentDto,RespondAuthorizationDto,} from '../dto/property.dto';
 import { AssignPropertyStaffDto } from '../dto/assignment.dto';
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
@@ -25,6 +25,25 @@ const PROPERTY_IMAGE_UPLOAD_OPTIONS: MulterOptions = {
     if (!PROPERTY_IMAGE_ALLOWED_MIME_TYPES.has(file.mimetype)) {
       callback(
         new BadRequestException('Property images must be PNG, JPEG, or WebP files.'),
+        false,
+      );
+      return;
+    }
+
+    callback(null, true);
+  },
+};
+
+const PROPERTY_DOCUMENT_UPLOAD_OPTIONS: MulterOptions = {
+  storage: undefined,
+  limits: {
+    fileSize: PROPERTY_DOCUMENT_MAX_BYTES,
+    files: 1,
+  },
+  fileFilter: (_request, file, callback) => {
+    if (!PROPERTY_DOCUMENT_ALLOWED_MIME_TYPES.has(file.mimetype)) {
+      callback(
+        new BadRequestException('Property documents must be PDF, JPEG, or PNG files.'),
         false,
       );
       return;
@@ -65,6 +84,26 @@ export class PropertiesController {
     return { images };
   }
 
+  @Post('documents')
+  @RequireCapability('OWNER')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['document'],
+      properties: {
+        document: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @UseInterceptors(FileInterceptor('document', PROPERTY_DOCUMENT_UPLOAD_OPTIONS))
+  async uploadPropertyDocument(
+    @Request() _request: AuthenticatedRequest,
+    @UploadedFile() file: UploadedPropertyDocument,
+  ): Promise<UploadedPropertyDocumentResult> {
+    return this.mediaService.uploadPropertyDocument(file);
+  }
+
   @Post()
   @RequireCapability('OWNER')
   @ApiOperation({ summary: 'Create a new property (Hotel, Shortlet, Rental, or Sale)' })
@@ -90,6 +129,13 @@ export class PropertiesController {
   @ApiOperation({ summary: 'Get properties assigned to this agent' })
   async getAgentAssignments(@Request() req: any) {
     return this.propertiesService.getAgentAssignments(req.user.id);
+  }
+
+  @Get('agent/referral-leads')
+  @RequireCapability('AGENT')
+  @ApiOperation({ summary: 'Get referral lead counts per property for this agent' })
+  async getAgentReferralLeads(@Request() req: any) {
+    return this.propertiesService.getAgentReferralLeads(req.user.id);
   }
 
   @Patch('agent/authorizations/:authId/respond')

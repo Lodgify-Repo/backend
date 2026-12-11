@@ -6,7 +6,7 @@ import { PrismaService } from '@/infra/database/prisma.service';
 import { EventBusService } from '@/infra/eventbus';
 import { GeocodingService } from '@/infra/geocoding/geocoding.service';
 import { DomainError } from '@/common/domain/error';
-import { Role } from '@prisma/client';
+import { AgentCredentialType, AgentType, Role } from '@prisma/client';
 
 jest.mock('cloudinary', () => ({
   v2: {
@@ -59,6 +59,7 @@ describe('UsersService', () => {
     },
     agentProfile: {
       create: jest.fn(),
+      findUnique: jest.fn(),
     },
     paymentMethod: {
       findMany: jest.fn(),
@@ -119,6 +120,50 @@ describe('UsersService', () => {
     it('should throw DomainError if user does not exist', async () => {
       mockPrisma.user.findUnique.mockResolvedValue(null);
       await expect(service.getProfile('1')).rejects.toThrow(DomainError);
+    });
+  });
+
+  describe('activateAgentProfile', () => {
+    it('marks the agent as verified once onboarding completes', async () => {
+      mockPrisma.agentProfile.findUnique.mockResolvedValue(null);
+      mockPrisma.agentProfile.create.mockResolvedValue({ id: 'agent-profile-1' });
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: '1',
+        ownerProfile: null,
+        agentProfile: { id: 'agent-profile-1', isVerified: true },
+      });
+
+      await service.activateAgentProfile('1', {
+        agencyType: AgentType.INDIVIDUAL,
+        credentialType: AgentCredentialType.CAC,
+        credentialNumber: 'RC1234567',
+      });
+
+      expect(mockPrisma.agentProfile.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          userId: '1',
+          credentialType: AgentCredentialType.CAC,
+          credentialNumber: 'RC1234567',
+          isVerified: true,
+        }),
+      });
+    });
+
+    it('rejects activation when an agent profile already exists', async () => {
+      mockPrisma.agentProfile.findUnique.mockResolvedValue({
+        id: 'agent-profile-1',
+        isVerified: false,
+      });
+
+      await expect(
+        service.activateAgentProfile('1', {
+          agencyType: AgentType.INDIVIDUAL,
+          credentialType: AgentCredentialType.CAC,
+          credentialNumber: 'RC1234567',
+        }),
+      ).rejects.toThrow(DomainError);
+
+      expect(mockPrisma.agentProfile.create).not.toHaveBeenCalled();
     });
   });
 

@@ -202,6 +202,26 @@ describe('BookingsService', () => {
         code: BookingErrorCodes.BOOKING_NOT_FOUND,
       });
     });
+
+    it('falls back to the first gallery image when the property has no cover image', async () => {
+      mockPrisma.booking.findUnique.mockResolvedValue({
+        ...createdBooking,
+        property: {
+          ...propertyRecord,
+          metadata: {
+            location: 'Bali, Indonesia',
+            images: [
+              'https://example.com/one.jpg',
+              'https://example.com/two.jpg',
+            ],
+          },
+        },
+      });
+
+      const result = await service.getBooking('guest-1', 'booking-1');
+
+      expect(result.property.imageUrl).toBe('https://example.com/one.jpg');
+    });
   });
 
   describe('cancelBooking', () => {

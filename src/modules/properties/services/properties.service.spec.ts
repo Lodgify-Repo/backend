@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { PropertiesService } from './properties.service';
 import { PrismaService } from '@/infra/database/prisma.service';
 import { GeocodingService } from '@/infra/geocoding/geocoding.service';
-import { CommissionType, PropertyAssignmentRole, PropertyCategory, PropertyStatus } from '@prisma/client';
+import { CommissionType, Prisma, PropertyAssignmentRole, PropertyCategory, PropertyStatus } from '@prisma/client';
 import { PropertyErrorCodes } from '../errors';
 
 describe('PropertiesService', () => {
@@ -24,6 +24,11 @@ describe('PropertiesService', () => {
     },
     user: {
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
+    },
+    referralLead: {
+      create: jest.fn(),
+      groupBy: jest.fn(),
     },
     propertyAssignment: {
       upsert: jest.fn(),
@@ -136,6 +141,185 @@ describe('PropertiesService', () => {
       ).rejects.toMatchObject({
         code: PropertyErrorCodes.OWNER_PROFILE_REQUIRED,
       });
+    });
+  });
+
+  describe('sale listing documents', () => {
+    const landTypes = [
+      'C_OF_O',
+      'DEED_OF_ASSIGNMENT',
+      'SURVEY_PLAN',
+      'GOVERNORS_CONSENT',
+      'EXCISION_GAZETTE',
+      'DEED_OF_CONVEYANCE',
+      'TAX_CLEARANCE_CERTIFICATE',
+    ];
+
+    const documentsFor = (types: readonly string[]) =>
+      types.map((type) => ({ type, url: `https://cdn.example.com/${type}.pdf` }));
+
+    beforeEach(() => {
+      mockPrisma.ownerProfile.findUnique.mockResolvedValue({ id: 'owner-prof-1' });
+      mockPrisma.property.create.mockResolvedValue({ id: 'prop-sale' });
+    });
+
+    it('rejects a sale listing without a land or building choice', async () => {
+      await expect(
+        service.createProperty('owner-1', {
+          title: 'Empty Lagoon Plot',
+          category: PropertyCategory.SALE,
+          price: 25_000_000,
+        }),
+      ).rejects.toMatchObject({ code: PropertyErrorCodes.VALIDATION_FAILED });
+
+      expect(mockPrisma.property.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a land listing that is missing required documents', async () => {
+      await expect(
+        service.createProperty('owner-1', {
+          title: 'Lekki Phase 1 Plot',
+          category: PropertyCategory.SALE,
+          price: 40_000_000,
+          metadata: {
+            propertyKind: 'LAND',
+            documents: documentsFor(['C_OF_O']),
+          },
+        }),
+      ).rejects.toMatchObject({ code: PropertyErrorCodes.VALIDATION_FAILED });
+
+      expect(mockPrisma.property.create).not.toHaveBeenCalled();
+    });
+
+    it('creates a land listing once all seven documents are uploaded', async () => {
+      await service.createProperty('owner-1', {
+        title: 'Lekki Phase 1 Plot',
+        category: PropertyCategory.SALE,
+        price: 40_000_000,
+        metadata: {
+          propertyKind: 'LAND',
+          documents: documentsFor(landTypes),
+        },
+      });
+
+      expect(mockPrisma.property.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            metadata: expect.objectContaining({
+              propertyKind: 'LAND',
+              documents: expect.any(Array),
+            }),
+          }),
+        }),
+      );
+    });
+
+    it('requires the approved building plan for a building listing', async () => {
+      await expect(
+        service.createProperty('owner-1', {
+          title: 'Ikoyi Duplex',
+          category: PropertyCategory.SALE,
+          price: 180_000_000,
+          metadata: {
+            propertyKind: 'BUILDING',
+            documents: documentsFor(landTypes),
+          },
+        }),
+      ).rejects.toMatchObject({ code: PropertyErrorCodes.VALIDATION_FAILED });
+
+      expect(mockPrisma.property.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an update that drops the required sale documents', async () => {
+      mockPrisma.property.findFirst.mockResolvedValue({
+        id: 'prop-sale',
+        ownerId: 'owner-1',
+        category: PropertyCategory.SALE,
+        status: PropertyStatus.AVAILABLE,
+        metadata: null,
+      });
+
+      await expect(
+        service.updateProperty('owner-1', 'prop-sale', {
+          metadata: { propertyKind: 'LAND', documents: [] },
+        }),
+      ).rejects.toMatchObject({ code: PropertyErrorCodes.VALIDATION_FAILED });
+
+      expect(mockPrisma.property.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recordReferralLead', () => {
+    it('records a lead when the referrer is an agent', async () => {
+      mockPrisma.property.findUnique.mockResolvedValue({ id: 'prop-1' });
+      mockPrisma.user.findFirst.mockResolvedValue({ id: 'agent-1' });
+      mockPrisma.referralLead.create.mockResolvedValue({ id: 'lead-1' });
+
+      const result = await service.recordReferralLead('prop-1', {
+        ref: 'agent-1',
+        visitorKey: 'visitor-abc-123',
+      });
+
+      expect(result).toEqual({ recorded: true });
+      expect(mockPrisma.referralLead.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          propertyId: 'prop-1',
+          agentId: 'agent-1',
+          visitorKey: 'visitor-abc-123',
+          visitDay: expect.any(Date),
+        }),
+      });
+    });
+
+    it('does not double count the same visitor on the same day', async () => {
+      mockPrisma.property.findUnique.mockResolvedValue({ id: 'prop-1' });
+      mockPrisma.user.findFirst.mockResolvedValue({ id: 'agent-1' });
+      mockPrisma.referralLead.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Unique constraint', {
+          code: 'P1002',
+          clientVersion: '6.4.1',
+        }),
+      );
+
+      const result = await service.recordReferralLead('prop-1', {
+        ref: 'agent-1',
+        visitorKey: 'visitor-abc-123',
+      });
+
+      expect(result).toEqual({ recorded: false });
+    });
+
+    it('rejects a referral link that does not belong to an agent', async () => {
+      mockPrisma.property.findUnique.mockResolvedValue({ id: 'prop-1' });
+      mockPrisma.user.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.recordReferralLead('prop-1', {
+          ref: 'not-an-agent',
+          visitorKey: 'visitor-abc-123',
+        }),
+      ).rejects.toMatchObject({ code: PropertyErrorCodes.VALIDATION_FAILED });
+
+      expect(mockPrisma.referralLead.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getAgentReferralLeads', () => {
+    it('returns lead counts grouped by property', async () => {
+      mockPrisma.referralLead.groupBy.mockResolvedValue([
+        { propertyId: 'prop-1', _count: { _all: 4 } },
+        { propertyId: 'prop-2', _count: { _all: 1 } },
+      ]);
+
+      const result = await service.getAgentReferralLeads('agent-1');
+
+      expect(result).toEqual([
+        { propertyId: 'prop-1', leads: 4 },
+        { propertyId: 'prop-2', leads: 1 },
+      ]);
+      expect(mockPrisma.referralLead.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { agentId: 'agent-1' } }),
+      );
     });
   });
 
@@ -468,6 +652,69 @@ describe('PropertiesService', () => {
     });
   });
 
+  describe('searchProperties', () => {
+    it('returns the first gallery image when no cover image is stored', async () => {
+      mockPrisma.property.findMany.mockResolvedValue([
+        {
+          id: 'prop-1',
+          title: 'Adolf Hitler Memorial Guest House',
+          category: PropertyCategory.HOTEL,
+          status: PropertyStatus.AVAILABLE,
+          price: 450,
+          metadata: {
+            location: 'Port Harcourt, Rivers',
+            images: [
+              'https://example.com/one.jpg',
+              'https://example.com/two.jpg',
+            ],
+          },
+        },
+      ]);
+
+      const result = await service.searchProperties({});
+
+      expect(result.total).toBe(1);
+      expect(result.results[0]?.imageUrl).toBe('https://example.com/one.jpg');
+    });
+
+    it('prefers the stored cover image over the gallery', async () => {
+      mockPrisma.property.findMany.mockResolvedValue([
+        {
+          id: 'prop-2',
+          title: 'Lakeside Cabin',
+          category: PropertyCategory.SHORTLET,
+          status: PropertyStatus.AVAILABLE,
+          price: 150,
+          metadata: {
+            imageUrl: 'https://example.com/cover.jpg',
+            images: ['https://example.com/one.jpg'],
+          },
+        },
+      ]);
+
+      const result = await service.searchProperties({});
+
+      expect(result.results[0]?.imageUrl).toBe('https://example.com/cover.jpg');
+    });
+
+    it('returns a null cover image when the property has no images', async () => {
+      mockPrisma.property.findMany.mockResolvedValue([
+        {
+          id: 'prop-3',
+          title: 'Bare Listing',
+          category: PropertyCategory.RENTAL,
+          status: PropertyStatus.AVAILABLE,
+          price: 90,
+          metadata: { location: 'Lagos' },
+        },
+      ]);
+
+      const result = await service.searchProperties({});
+
+      expect(result.results[0]?.imageUrl).toBeNull();
+    });
+  });
+
   describe('updateProperty', () => {
     it('should merge details-page fields into existing metadata', async () => {
       mockPrisma.property.findFirst.mockResolvedValue({
@@ -495,7 +742,7 @@ describe('PropertiesService', () => {
         data: {
           metadata: {
             location: 'Lekki Phase 1, Lagos',
-            imageUrl: 'https://example.com/cover.jpg',
+            imageUrl: 'https://example.com/living-room.jpg',
             type: 'house',
             description: 'A bright family home with a private garden.',
             images: [

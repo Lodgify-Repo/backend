@@ -3,7 +3,7 @@ import { AuthorizationStatus, Prisma, Property, PropertyAssignmentRole, Property
 import { Service } from '@/common/domain/base.service';
 import { PrismaService } from '@/infra/database/prisma.service';
 import { GeocodingService } from '@/infra/geocoding/geocoding.service';
-import {CreatePropertyDto,UpdatePropertyDto,AuthorizeAgentDto,RespondAuthorizationDto,} from '../dto/property.dto';
+import { CreatePropertyDto, UpdatePropertyDto, AuthorizeAgentDto, RespondAuthorizationDto, RecordReferralLeadDto } from '../dto/property.dto';
 import { AssignPropertyStaffDto } from '../dto/assignment.dto';
 import { SearchPropertiesDto } from '../dto/search-properties.dto';
 import { DomainError } from '@/common/domain/error';
@@ -12,6 +12,43 @@ import { PropertyErrorCodes } from '../errors';
 const SEARCH_SCAN_LIMIT = 200;
 const DEFAULT_RESULT_LIMIT = 24;
 const NEARBY_RADIUS_KM = 100;
+
+export type PropertyKind = 'LAND' | 'BUILDING';
+
+export interface PropertyDocument {
+  type: string;
+  url: string;
+  fileName?: string;
+  mimeType?: string;
+  size?: number;
+}
+
+const LAND_DOCUMENT_TYPES = [
+  'C_OF_O',
+  'DEED_OF_ASSIGNMENT',
+  'SURVEY_PLAN',
+  'GOVERNORS_CONSENT',
+  'EXCISION_GAZETTE',
+  'DEED_OF_CONVEYANCE',
+  'TAX_CLEARANCE_CERTIFICATE',
+] as const;
+
+const BUILDING_DOCUMENT_TYPES = [...LAND_DOCUMENT_TYPES, 'APPROVED_BUILDING_PLAN'] as const;
+
+const PROPERTY_DOCUMENT_LABELS: Readonly<Record<string, string>> = {
+  C_OF_O: 'Certificate of Occupancy',
+  DEED_OF_ASSIGNMENT: 'Deed of Assignment',
+  SURVEY_PLAN: 'Survey Plan',
+  GOVERNORS_CONSENT: "Governor's Consent",
+  EXCISION_GAZETTE: 'Excision Gazette',
+  DEED_OF_CONVEYANCE: 'Registered Deed of Conveyance',
+  TAX_CLEARANCE_CERTIFICATE: 'Tax Clearance Certificate',
+  APPROVED_BUILDING_PLAN: 'Approved building plan',
+};
+
+function startOfUtcDay(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
 
 interface SearchableMetadata {
   location?: string;
@@ -44,6 +81,8 @@ interface PropertyMetadata extends SearchableMetadata {
   country?: string;
   formattedAddress?: string;
   currency?: string;
+  propertyKind?: PropertyKind;
+  documents?: PropertyDocument[];
 }
 
 interface PropertyLocationData {
@@ -114,6 +153,9 @@ export class PropertiesService extends Service {
     }
 
     const location = await this.resolvePropertyLocation(dto, null);
+    const metadata = this.buildPropertyMetadata(dto, location);
+
+    this.assertSaleDocuments(dto.category, metadata);
 
     return this.prisma.property.create({
       data: {
@@ -122,7 +164,7 @@ export class PropertiesService extends Service {
         category: dto.category,
         ...(dto.status !== undefined ? { status: dto.status } : {}),
         price: dto.price,
-        metadata: this.buildPropertyMetadata(dto, location),
+        metadata,
       },
     });
   }
@@ -147,6 +189,9 @@ export class PropertiesService extends Service {
       dto,
       this.readPropertyMetadata(property.metadata),
     );
+    const metadata = this.mergePropertyMetadata(property.metadata, dto, location);
+
+    this.assertSaleDocuments(dto.category ?? property.category, metadata);
 
     return this.prisma.property.update({
       where: { id: propertyId },
@@ -155,7 +200,7 @@ export class PropertiesService extends Service {
         ...(dto.category !== undefined ? { category: dto.category } : {}),
         ...(dto.status !== undefined ? { status: dto.status } : {}),
         ...(dto.price !== undefined ? { price: dto.price } : {}),
-        metadata: this.mergePropertyMetadata(property.metadata, dto, location),
+        metadata,
       },
     });
   }
@@ -353,6 +398,62 @@ export class PropertiesService extends Service {
       },
       orderBy: { createdAt: 'desc' }
     });
+  }
+
+  async recordReferralLead(propertyId: string, dto: RecordReferralLeadDto) {
+    const property = await this.prisma.property.findUnique({
+      where: { id: propertyId },
+      select: { id: true },
+    });
+
+    if (!property) {
+      throw new DomainError(PropertyErrorCodes.PROPERTY_NOT_FOUND, 'Property not found.');
+    }
+
+    const agent = await this.prisma.user.findFirst({
+      where: { id: dto.ref, agentProfile: { isNot: null } },
+      select: { id: true },
+    });
+
+    if (!agent) {
+      throw new DomainError(
+        PropertyErrorCodes.VALIDATION_FAILED,
+        'This referral link does not belong to an agent.',
+      );
+    }
+
+    try {
+      await this.prisma.referralLead.create({
+        data: {
+          propertyId,
+          agentId: agent.id,
+          visitorKey: dto.visitorKey.trim(),
+          visitDay: startOfUtcDay(new Date()),
+        },
+      });
+      return { recorded: true };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P1002'
+      ) {
+        return { recorded: false };
+      }
+      throw error;
+    }
+  }
+
+  async getAgentReferralLeads(agentId: string) {
+    const groups = await this.prisma.referralLead.groupBy({
+      by: ['propertyId'],
+      where: { agentId },
+      _count: { _all: true },
+    });
+
+    return groups.map((group) => ({
+      propertyId: group.propertyId,
+      leads: group._count._all,
+    }));
   }
 
   async respondToAuthorization(agentId: string, authId: string, dto: RespondAuthorizationDto) {
@@ -711,9 +812,16 @@ export class PropertiesService extends Service {
     return typeof metadata.rating === 'number' && metadata.rating >= rating;
   }
 
+  private coverImage(metadata: PropertyMetadata): string | null {
+    const image =
+      metadata.imageUrl ??
+      metadata.images?.find((value) => value.trim() !== '');
+    return image !== undefined && image.trim() !== '' ? image : null;
+  }
+
   private toSearchResult(
     property: Property,
-    metadata: SearchableMetadata,
+    metadata: PropertyMetadata,
     dto: SearchPropertiesDto,
   ): SearchResultItem {
     return {
@@ -723,7 +831,7 @@ export class PropertiesService extends Service {
       status: property.status,
       price: Number(property.price),
       location: metadata.location ?? null,
-      imageUrl: metadata.imageUrl ?? null,
+      imageUrl: this.coverImage(metadata),
       type: metadata.type ?? null,
       rating: metadata.rating ?? null,
       bedrooms: metadata.bedrooms ?? null,
@@ -815,13 +923,48 @@ export class PropertiesService extends Service {
     };
   }
 
+  private assertSaleDocuments(
+    category: PropertyCategory,
+    metadata: Prisma.InputJsonObject,
+  ): void {
+    if (category !== PropertyCategory.SALE) {
+      return;
+    }
+
+    const kind = this.readPropertyKind(metadata['propertyKind']);
+    if (!kind) {
+      throw new DomainError(
+        PropertyErrorCodes.VALIDATION_FAILED,
+        'Choose whether this sale listing is land or a building.',
+      );
+    }
+
+    const requiredTypes: readonly string[] =
+      kind === 'LAND' ? LAND_DOCUMENT_TYPES : BUILDING_DOCUMENT_TYPES;
+    const uploadedTypes = new Set(
+      (this.readDocuments(metadata['documents']) ?? []).map((document) => document.type),
+    );
+
+    const missing = requiredTypes.filter((type) => !uploadedTypes.has(type));
+    if (missing.length > 0) {
+      throw new DomainError(
+        PropertyErrorCodes.VALIDATION_FAILED,
+        `Missing required documents for this ${kind.toLowerCase()} listing: ${missing
+          .map((type) => PROPERTY_DOCUMENT_LABELS[type] ?? type)
+          .join(', ')}.`,
+      );
+    }
+  }
+
   private detailMetadata(
     dto: CreatePropertyDto | UpdatePropertyDto,
     location: PropertyLocationData,
   ): Prisma.InputJsonObject {
     return {
       ...(dto.description !== undefined ? { description: dto.description } : {}),
-      ...(dto.images !== undefined ? { images: dto.images } : {}),
+      ...(dto.images !== undefined
+        ? { images: dto.images, imageUrl: dto.images[0] ?? null }
+        : {}),
       ...(dto.amenities !== undefined ? { amenities: dto.amenities } : {}),
       ...(dto.type !== undefined ? { type: dto.type } : {}),
       ...(dto.rating !== undefined ? { rating: dto.rating } : {}),
@@ -898,7 +1041,49 @@ export class PropertiesService extends Service {
       reviews: this.readReviews(record['reviews']),
       minNights: this.readNumber(record['minNights']),
       maxNights: this.readNumber(record['maxNights']),
+      propertyKind: this.readPropertyKind(record['propertyKind']),
+      documents: this.readDocuments(record['documents']),
     };
+  }
+
+  private readPropertyKind(value: unknown): PropertyKind | undefined {
+    return value === 'LAND' || value === 'BUILDING' ? value : undefined;
+  }
+
+  private readDocuments(value: unknown): PropertyDocument[] | undefined {
+    if (!Array.isArray(value)) {
+      return undefined;
+    }
+
+    const documents: PropertyDocument[] = [];
+
+    for (const entry of value) {
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+        continue;
+      }
+
+      const record = entry as Record<string, unknown>;
+      const type = this.readString(record['type']);
+      const url = this.readString(record['url']);
+
+      if (!type || !url) {
+        continue;
+      }
+
+      const fileName = this.readString(record['fileName']);
+      const mimeType = this.readString(record['mimeType']);
+      const size = typeof record['size'] === 'number' ? record['size'] : undefined;
+
+      documents.push({
+        type,
+        url,
+        ...(fileName !== undefined ? { fileName } : {}),
+        ...(mimeType !== undefined ? { mimeType } : {}),
+        ...(size !== undefined ? { size } : {}),
+      });
+    }
+
+    return documents;
   }
 
   private readString(value: unknown): string | undefined {

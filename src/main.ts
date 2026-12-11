@@ -9,6 +9,7 @@ import { UserErrorMap } from './modules/users/errors';
 import { AdminErrorMap } from './modules/admin/errors';
 import { PropertyErrorMap } from './modules/properties/errors';
 import { BookingErrorMap } from './modules/bookings/errors';
+import { AgentErrorMap } from './modules/agents/errors';
 import { PrismaClientExceptionFilter } from './common/filters/prisma-client-exception.filter';
 
 async function bootstrap() {
@@ -25,6 +26,7 @@ async function bootstrap() {
   registerErrorMap(AdminErrorMap);
   registerErrorMap(PropertyErrorMap);
   registerErrorMap(BookingErrorMap);
+  registerErrorMap(AgentErrorMap);
 
   app.useGlobalFilters(
     new DomainErrorFilter(),
