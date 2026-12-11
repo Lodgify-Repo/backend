@@ -1,11 +1,16 @@
 import { Body, Controller, Get, Param, Post, Request, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '@/common/guards/optional-jwt-auth.guard';
 import { AgentsService } from '../services/agents.service';
 import { CreateAgentReviewDto } from '../dto/agents.dto';
 
 interface AuthenticatedRequest {
   readonly user: { readonly id: string };
+}
+
+interface OptionalAuthRequest {
+  readonly user?: { readonly id?: string };
 }
 
 @ApiTags('Agents')
@@ -15,9 +20,10 @@ export class AgentsController {
   constructor(private readonly agentsService: AgentsService) {}
 
   @Get()
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Public directory of agents with verified badges and reviews' })
-  async getDirectory() {
-    return this.agentsService.getDirectory();
+  async getDirectory(@Request() request: OptionalAuthRequest) {
+    return this.agentsService.getDirectory(request.user?.id);
   }
 
   @Get(':id/reviews')

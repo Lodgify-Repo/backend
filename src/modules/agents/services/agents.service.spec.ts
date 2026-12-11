@@ -33,7 +33,10 @@ describe('AgentsService', () => {
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [AgentsService, { provide: PrismaService, useValue: mockPrisma }],
+      providers: [
+        AgentsService,
+        { provide: PrismaService, useValue: mockPrisma },
+      ],
     }).compile();
 
     service = module.get<AgentsService>(AgentsService);
@@ -244,6 +247,57 @@ describe('AgentsService', () => {
       await expect(
         service.createReview('guest-1', 'profile-1', { bookingId: 'booking-1', rating: 4 }),
       ).resolves.toEqual(expect.objectContaining({ id: 'review-1' }));
+    });
+  });
+
+  describe('getDirectory contact visibility', () => {
+    const directoryProfile = {
+      id: 'profile-1',
+      agencyType: 'INDIVIDUAL',
+      organizationName: null,
+      isVerified: true,
+      specialties: [],
+      areasServed: [],
+      user: {
+        id: 'agent-1',
+        firstName: 'Ted',
+        lastName: 'Lasso',
+        avatarUrl: null,
+        city: 'Lagos',
+        state: 'Lagos',
+        email: 'ted@example.com',
+      },
+      reviews: [],
+    };
+
+    beforeEach(() => {
+      mockPrisma.agentProfile.findMany.mockResolvedValue([directoryProfile]);
+    });
+
+    it('omits contact emails for anonymous visitors', async () => {
+      const result = await service.getDirectory();
+
+      expect(result[0].email).toBeNull();
+      expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('includes contact emails for a signed-in owner', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ ownerProfile: { id: 'owner-1' } });
+
+      const result = await service.getDirectory('owner-1');
+
+      expect(result[0].email).toBe('ted@example.com');
+      expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'owner-1' } }),
+      );
+    });
+
+    it('omits contact emails for a signed-in non-owner', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ ownerProfile: null });
+
+      const result = await service.getDirectory('customer-1');
+
+      expect(result[0].email).toBeNull();
     });
   });
 });

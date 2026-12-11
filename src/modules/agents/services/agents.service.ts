@@ -9,7 +9,12 @@ import { CreateAgentReviewDto } from '../dto/agents.dto';
 export class AgentsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getDirectory() {
+  async getDirectory(requesterId?: string) {
+    const includeContact =
+      requesterId !== undefined && requesterId !== ''
+        ? await this.hasOwnerCapability(requesterId)
+        : false;
+
     const profiles = await this.prisma.agentProfile.findMany({
       select: {
         id: true,
@@ -26,6 +31,7 @@ export class AgentsService {
             avatarUrl: true,
             city: true,
             state: true,
+            ...(includeContact ? { email: true } : {}),
           },
         },
         reviews: { select: { rating: true } },
@@ -55,6 +61,7 @@ export class AgentsService {
         areasServed: profile.areasServed,
         rating,
         reviewCount,
+        email: includeContact ? (profile.user.email ?? null) : null,
       };
     });
   }
@@ -166,6 +173,15 @@ export class AgentsService {
       reviewerName: `${review.reviewer.firstName} ${review.reviewer.lastName}`.trim(),
       reviewerAvatarUrl: review.reviewer.avatarUrl,
     };
+  }
+
+  private async hasOwnerCapability(userId: string): Promise<boolean> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { ownerProfile: { select: { id: true } } },
+    });
+
+    return Boolean(user?.ownerProfile);
   }
 
   private async isAgentLinkedToProperty(agentUserId: string, propertyId: string): Promise<boolean> {
